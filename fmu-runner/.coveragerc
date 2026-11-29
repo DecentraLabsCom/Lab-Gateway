@@ -8,3 +8,4 @@ omit =
 [report]
 show_missing = True
 skip_empty = True
+precision = 2

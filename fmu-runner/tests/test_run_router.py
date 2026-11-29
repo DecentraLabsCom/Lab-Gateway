@@ -1,5 +1,6 @@
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
@@ -101,6 +102,25 @@ def test_run_router_rejects_disallowed_variables_before_forwarding():
     state["observation"].assert_not_awaited()
 
 
+def test_run_rejects_scheduled_writes_that_are_only_allowed_during_initialization():
+    state = _build_app({"variables": {"gain": {"read": True, "writeAt": ["initialization"]}}})
+    response = state["client"].post("/api/v1/simulations/run", json={
+        "parameters": {"gain": 2},
+        "inputSchedule": [{"time": 0.5, "values": {"gain": 5}}],
+    })
+    assert response.status_code == 403
+    state["backend"].build_authorized_context.assert_not_called()
+    state["observation"].assert_not_awaited()
+
+
+def test_run_does_not_start_a_simulation_when_policy_is_unavailable():
+    state = _build_app({})
+    response = state["client"].post("/api/v1/simulations/run", json={"labId": "lab-1"})
+    assert response.status_code == 503
+    assert response.json()["detail"] == "FMU access policy is unavailable"
+    state["observation"].assert_not_awaited()
+
+
 def test_run_router_filters_unreadable_values_before_returning_results():
     state = _build_app({
         "variables": {
@@ -122,3 +142,69 @@ def test_run_router_filters_unreadable_values_before_returning_results():
         "outputs": {"speed": 4.5},
         "simId": "gateway-sim",
     }
+
+
+def test_job_response_uses_gateway_observation_id_for_status_and_result():
+    state = _build_app()
+    state["backend"].submit_authorized_job = AsyncMock(return_value={
+        "id": "executor-private",
+        "simId": "executor-private",
+        "status": "queued",
+        "statusUrl": "/internal/jobs/executor-private",
+    })
+    response = state["client"].post(
+        "/api/v1/simulations/jobs",
+        json={"labId": "lab-1", "reservationKey": "res-1"},
+    )
+    assert response.status_code == 202
+    assert response.json() == {
+        "id": "gateway-sim", "simId": "gateway-sim", "status": "queued",
+        "statusUrl": "/api/v1/simulations/gateway-sim",
+        "resultUrl": "/api/v1/simulations/gateway-sim/result",
+    }
+    state["observation"].assert_awaited_once()
+    state["backend"].submit_authorized_job.assert_awaited_once()
+
+
+def test_batch_forwards_ordered_scenarios_under_one_observation():
+    state = _build_app()
+    submit = AsyncMock(return_value={"status": "queued"})
+    state["backend"].submit_authorized_batch = submit
+    response = state["client"].post("/api/v1/simulations/batches", json={
+        "labId": 7,
+        "reservationKey": "res-1",
+        "options": {"stopTime": 4},
+        "scenarios": [
+            {"label": "baseline", "parameters": {"speed": 2}},
+            {"label": "short", "options": {"stopTime": 2}},
+        ],
+    })
+
+    assert response.status_code == 202
+    assert response.json()["id"] == "gateway-sim"
+    submission = submit.await_args
+    assert submission is not None
+    assert submission.kwargs["request_payload"] == {
+        "labId": "7", "reservationKey": "res-1", "batchId": "gateway-sim",
+        "options": {"stopTime": 4},
+        "scenarios": [
+            {"label": "baseline", "parameters": {"speed": 2}, "options": {}},
+            {"label": "short", "parameters": {}, "options": {"stopTime": 2}},
+        ],
+    }
+    assert state["observation"].await_args.args[2] == "gateway-sim"
+
+
+@pytest.mark.parametrize(("operation", "method", "body"), [
+    ("jobs", "submit_authorized_job", {"labId": "lab-1"}),
+    ("batches", "submit_authorized_batch", {"labId": "lab-1", "scenarios": [{}]}),
+])
+def test_unsupported_submission_does_not_record_an_execution_start(operation, method, body):
+    state = _build_app()
+    setattr(state["backend"], method, None)
+
+    response = state["client"].post(f"/api/v1/simulations/{operation}", json=body)
+
+    assert response.status_code == 501
+    state["observation"].assert_not_awaited()
+    state["new_simulation_id"].assert_not_called()

@@ -140,19 +140,19 @@ python -m pytest tests/test_apc_smoke.py tests/test_netio_smoke.py -q
 ### Test coverage
 
 The CI gate measures application modules only (tests are not included in the
-denominator) and requires at least 75% coverage:
+denominator) and requires at least 80% coverage:
 
 ```powershell
 python -m pip install -r requirements-dev.txt
 python -m pytest tests `
   --cov=worker `
-  --cov=aas_generator `
+  --cov=ops_aas_generator `
   --cov=rotate_secrets `
   --cov=power `
   --cov=power_credentials `
   --cov-report=term-missing `
   --cov-report=xml:coverage.xml `
-  --cov-fail-under=75 -q
+  --cov-fail-under=80 -q
 ```
 
 ## hosts.json example

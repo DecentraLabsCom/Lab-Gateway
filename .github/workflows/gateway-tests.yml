@@ -12,8 +12,8 @@ permissions:
   security-events: read
 
 env:
-  FMU_RUNNER_COVERAGE_MIN: "75"
-  OPS_WORKER_COVERAGE_MIN: "75"
+  FMU_RUNNER_COVERAGE_MIN: "80"
+  OPS_WORKER_COVERAGE_MIN: "80"
   REPO_COVERAGE_MIN: "85"
 
 jobs:
@@ -47,15 +47,16 @@ jobs:
         continue-on-error: true
         working-directory: fmu-runner
         run: |
-          set -o pipefail
+          set -euo pipefail
           python -m pytest tests \
             --cov=. \
             --cov-config=.coveragerc \
             --cov-report=term-missing \
             --cov-report=xml \
             --junitxml=pytest-results.xml \
-            --cov-fail-under="${FMU_RUNNER_COVERAGE_MIN}" \
             -q | tee pytest.log
+          python ../.github/scripts/check_line_coverage.py coverage.xml \
+            --minimum "${FMU_RUNNER_COVERAGE_MIN}"
 
       - name: Build Python suite summary
         if: always()
@@ -345,10 +346,10 @@ jobs:
         env:
           GUACAMOLE_MARIADB_TEST_URL: mysql+pymysql://root:test-root-password@127.0.0.1:3306/guacamole_test
         run: |
-          set -o pipefail
+          set -euo pipefail
           python -m pytest tests \
             --cov=worker \
-            --cov=aas_generator \
+            --cov=ops_aas_generator \
             --cov=rotate_secrets \
             --cov=power \
             --cov=power_credentials \
@@ -362,8 +363,9 @@ jobs:
             --cov-report=term-missing \
             --cov-report=xml:coverage.xml \
             --junitxml=pytest-results.xml \
-            --cov-fail-under="${OPS_WORKER_COVERAGE_MIN}" \
             -q | tee pytest.log
+          python ../.github/scripts/check_line_coverage.py coverage.xml \
+            --minimum "${OPS_WORKER_COVERAGE_MIN}"
 
       - name: Build Ops Worker suite summary
         if: always() && hashFiles('.github/scripts/test_summary.py') != ''

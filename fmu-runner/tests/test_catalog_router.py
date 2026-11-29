@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from catalog_router import create_catalog_router
 
 
-def _client(*, claims, policy=None, public_metadata_payload=None):
+def _client(*, claims, policy=None, public_metadata_payload=None, presets=None):
     async def verify():
         return claims
 
@@ -24,9 +24,102 @@ def _client(*, claims, policy=None, public_metadata_payload=None):
         get_authorized_model_metadata=get_metadata,
         public_model_metadata=public_metadata,
         list_authorized_fmu=list_fmus,
+        get_authorized_parameter_sets=AsyncMock(return_value=presets) if presets is not None else None,
         get_effective_policy=get_policy if policy is not None else None,
     ))
     return app, TestClient(app), enforce_claim, get_metadata, public_metadata, list_fmus
+
+
+def test_consumer_access_projects_run_defaults_without_revealing_hidden_dependency_edges():
+    policy = {
+        "variables": {
+            "command": {"read": False, "writeAt": ["runtime"]},
+            "speed": {"read": True, "writeAt": []},
+            "secret": {"read": False, "writeAt": []},
+        },
+        "modelVariables": [
+            {"name": "command", "valueReference": 1, "causality": "input", "start": 5},
+            {"name": "speed", "valueReference": 2, "causality": "output"},
+            {"name": "secret", "valueReference": 3, "causality": "output"},
+        ],
+        "modelDescription": {
+            "name": "Private model name",
+            "fmiVersion": "3.0",
+            "simulationType": "CoSimulation",
+            "defaultStartTime": 0,
+            "defaultStepSize": 0.125,
+            "defaultTolerance": float("inf"),
+            "numberOfEventIndicators": 2,
+            "numberOfContinuousStates": True,
+            "supportsCoSimulation": True,
+            "supportsModelExchange": False,
+            "timeUnit": " s ",
+            "capabilities": {
+                "canHandleVariableCommunicationStepSize": True,
+                "fixedInternalStepSize": 0.125,
+                "maxOutputDerivativeOrder": 2,
+                "recommendedIntermediateInputSmoothness": 65,
+                "unrecognized": True,
+            },
+            "modelExchangeCapabilities": {"needsCompletedIntegratorStep": False, "unrecognized": True},
+            "modelStructure": {
+                "outputs": [
+                    {"valueReference": 2, "dependencies": [3, 1],
+                     "dependencyNames": ["secret", "command"], "dependenciesKind": ["fixed", "dependent"]},
+                    {"name": "secret", "valueReference": 3, "dependencies": [1]},
+                ],
+                "derivatives": [
+                    {"name": "speed", "stateValueReference": 1, "dependencies": [1]},
+                ],
+            },
+        },
+    }
+    _, client, *_ = _client(claims={"labId": "1", "reservationKey": "r", "pucHash": "u"}, policy=policy)
+
+    response = client.get("/api/v1/simulations/access")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["fmiVersion"] == "3.0"
+    assert data["simulationType"] == "CoSimulation"
+    assert set(data["variables"]) == {"command", "speed"}
+    assert "start" not in next(item for item in data["modelVariables"] if item["name"] == "command")
+    assert data["modelDescription"] == {
+        "defaultStartTime": 0.0, "defaultStepSize": 0.125,
+        "supportsCoSimulation": True, "supportsModelExchange": False, "timeUnit": "s",
+        "numberOfEventIndicators": 2,
+        "capabilities": {
+            "canHandleVariableCommunicationStepSize": True,
+            "maxOutputDerivativeOrder": 2, "fixedInternalStepSize": 0.125,
+        },
+        "modelExchangeCapabilities": {"needsCompletedIntegratorStep": False},
+        "modelStructure": {
+            "outputs": [{"name": "speed", "dependencyNames": ["command"], "dependenciesKind": ["dependent"]}],
+            "derivatives": [{"name": "speed", "stateName": "command", "dependencyNames": ["command"]}],
+        },
+    }
+
+
+def test_parameter_set_endpoint_preserves_complete_presets_and_reports_unavailable_policy():
+    presets = [
+        {"id": "allowed", "name": "Standard run", "parameters": {"gain": 2}},
+        {"id": "incomplete", "name": "Another run", "parameters": {"gain": 3, "hidden": 4}},
+    ]
+    policy = {
+        "variables": {"gain": {"read": False, "writeAt": ["initialization"]}},
+        "modelVariables": [{"name": "gain", "causality": "parameter", "variability": "fixed"}],
+    }
+    claims = {"labId": "1", "reservationKey": "r", "pucHash": "u"}
+    _, client, *_ = _client(claims=claims, policy=policy, presets=presets)
+    assert client.get("/api/v1/simulations/parameter-sets").json() == {
+        "fmiLsParameterPresets": [
+            {"id": "allowed", "name": "Standard run", "description": "", "parameters": {"gain": 2}},
+        ],
+    }
+    policy.clear()
+    response = client.get("/api/v1/simulations/parameter-sets")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "FMU parameter access policy is unavailable"}
 
 
 def test_describe_route_enforces_provider_describe_and_returns_public_metadata():

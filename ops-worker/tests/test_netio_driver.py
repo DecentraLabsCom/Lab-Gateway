@@ -1,14 +1,16 @@
 import os
 import sys
+from typing import Any
 
 import pytest
+import requests
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from power.drivers.base import PowerDriverError
-from power.drivers.netio_json import NetioJsonDriver, NetioJsonError
+from power.drivers.netio_json import NetioJsonDriver, NetioJsonError, NetioResponse
 from power.registry import PowerRegistry
 
 
@@ -59,6 +61,91 @@ def build_driver(client=None, sleep_fn=None):
         client=client or FakeHttpClient(),
         sleep_fn=sleep_fn,
     )
+
+
+def test_discovery_recovers_from_a_transport_timeout_and_invalid_json_object():
+    class IntermittentClient(FakeHttpClient):
+        def __init__(self):
+            super().__init__()
+            self.attempts = iter([requests.Timeout("timeout"), FakeResponse(200, []), FakeResponse(200, status_payload())])
+
+        def get(self, url: str, *, auth: Any, timeout: int, verify: bool) -> NetioResponse:
+            result = next(self.attempts)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+    waits = []
+    driver = NetioJsonDriver("pdu", "192.0.2.10", config={"retries": 2},
+                            client=IntermittentClient(), sleep_fn=waits.append)
+
+    assert driver.discover()["outletCount"] == 2
+    assert waits == [0, 0]
+
+
+@pytest.mark.parametrize(("status", "code"), [(401, "AUTHENTICATION_FAILED"), (403, "JSON_API_FORBIDDEN")])
+def test_configuration_read_does_not_retry_when_appliance_denies_access(status, code):
+    class DeniedClient(FakeHttpClient):
+        def get(self, url, **options):
+            super().get(url, **options)
+            return FakeResponse(status, {"message": "vendor diagnostic"})
+
+    client = DeniedClient()
+    waits = []
+    driver = build_driver(client=client, sleep_fn=waits.append)
+    with pytest.raises(NetioJsonError) as error:
+        driver.read_configuration()
+    assert error.value.error_code == code
+    assert len(client.get_calls) == 1
+    assert waits == []
+
+
+@pytest.mark.parametrize(
+    ("payload", "message"),
+    [
+        ({"Outputs": {}}, "does not contain Outputs"),
+        ({"Outputs": [False]}, "invalid output"),
+        ({"Outputs": [{"ID": 0}]}, "invalid output ID"),
+        ({"Outputs": [{"ID": 1, "State": "unavailable"}]}, "invalid output state"),
+    ],
+)
+def test_malformed_power_readback_cannot_be_used_as_success(payload, message):
+    client = FakeHttpClient()
+    client.next_get = payload
+    with pytest.raises(NetioJsonError, match=message) as error:
+        build_driver(client).get_outlet_state("1")
+    assert error.value.error_code == "INVALID_RESPONSE"
+
+
+def test_boolean_states_are_supported_and_missing_outlets_are_distinguished():
+    client = FakeHttpClient()
+    client.next_get = {"Outputs": [{"ID": 1, "State": True}]}
+    driver = build_driver(client)
+    assert driver.get_outlet_state("1")["state"] == "on"
+    with pytest.raises(NetioJsonError) as error:
+        driver.get_outlet_state("2")
+    assert error.value.error_code == "OUTLET_NOT_FOUND"
+
+
+@pytest.mark.parametrize("port", ["invalid", 65536])
+def test_controller_configuration_rejects_ports_it_cannot_connect_to(port):
+    with pytest.raises(NetioJsonError, match="port is invalid") as error:
+        NetioJsonDriver("pdu", "192.0.2.10", port=port)
+    assert error.value.error_code == "CONFIGURATION"
+
+
+def test_discovery_reports_an_unavailable_appliance_without_claiming_outlets():
+    class UnavailableClient(FakeHttpClient):
+        def get(self, url, **options):
+            super().get(url, **options)
+            return FakeResponse(503, {"message": "maintenance"})
+
+    client = UnavailableClient()
+    result = build_driver(client).discover()
+    assert result["reachable"] is False
+    assert result["errorCode"] == "HTTP_503"
+    assert "outletCount" not in result
+    assert len(client.get_calls) == 2
 
 
 def test_netio_driver_reads_identity_and_outlets_and_uses_basic_auth():

@@ -94,7 +94,7 @@ jobs:
 
     env:
       DIST_DIR: dist
-      FMU_RUNNER_COVERAGE_MIN: "75"
+      FMU_RUNNER_COVERAGE_MIN: "80"
       REPO_COVERAGE_MIN: "85"
 
     steps:
@@ -141,8 +141,9 @@ jobs:
             --cov-report=term-missing \
             --cov-report=xml \
             --junitxml=pytest-results.xml \
-            --cov-fail-under="${FMU_RUNNER_COVERAGE_MIN}" \
             -q
+          python ../.github/scripts/check_line_coverage.py coverage.xml \
+            --minimum "${FMU_RUNNER_COVERAGE_MIN}"
 
       - name: Run Lua unit tests with coverage
         id: run_lua_tests

@@ -31,6 +31,14 @@ def make_guacamole_engine(rows):
         Column("connection_id", Integer, primary_key=True),
         Column("connection_name", String(128), nullable=False),
         Column("protocol", String(32), nullable=False),
+        Column("parent_id", Integer),
+    )
+    Table(
+        "guacamole_connection_group",
+        metadata,
+        Column("connection_group_id", Integer, primary_key=True),
+        Column("parent_id", Integer),
+        Column("type", String(32), nullable=False),
     )
     Table(
         "guacamole_connection_parameter",
@@ -59,6 +67,13 @@ def make_guacamole_engine(rows):
         Column("entity_id", Integer, nullable=False),
         Column("connection_id", Integer, nullable=False),
         Column("permission", String(16), nullable=False),
+    )
+    Table(
+        "guacamole_connection_group_permission",
+        metadata,
+        Column("entity_id", Integer, primary_key=True),
+        Column("connection_group_id", Integer, primary_key=True),
+        Column("permission", String(16), primary_key=True),
     )
     metadata.create_all(engine)
 
@@ -260,6 +275,36 @@ def test_internal_guacamole_provision_creates_temp_user(client):
             ).mappings().all()
         assert rows[0]["connection_id"] == 42
         assert rows[0]["permission"] == "READ"
+
+
+def test_reservation_grants_navigation_to_parent_groups_without_granting_sibling_connections(client):
+    connections = [
+        {"id": 42, "name": "Selected", "hostname": "station-a", "protocol": "rdp"},
+        {"id": 43, "name": "Sibling", "hostname": "station-b", "protocol": "rdp"},
+    ]
+    with with_inventory_state([], connections):
+        with guacamole_engine().begin() as conn:
+            conn.execute(text("""
+                INSERT INTO guacamole_connection_group (connection_group_id, parent_id, type)
+                VALUES (1, NULL, 'ORGANIZATIONAL'), (2, 1, 'ORGANIZATIONAL')
+            """))
+            conn.execute(text("UPDATE guacamole_connection SET parent_id=2"))
+
+        response = client.post("/internal/guacamole/provision", json={
+            "selector": "guac:id:42",
+            "sessionId": "nested-reservation",
+        })
+        assert response.status_code == 200
+        with guacamole_engine().connect() as conn:
+            groups = conn.execute(text("""
+                SELECT connection_group_id, permission FROM guacamole_connection_group_permission
+                ORDER BY connection_group_id
+            """)).all()
+            granted_connections = conn.execute(text("""
+                SELECT connection_id, permission FROM guacamole_connection_permission
+            """)).all()
+        assert groups == [(1, "READ"), (2, "READ")]
+        assert granted_connections == [(42, "READ")]
 
 
 def test_internal_guacamole_provision_can_stage_and_then_activate_temp_user(client):

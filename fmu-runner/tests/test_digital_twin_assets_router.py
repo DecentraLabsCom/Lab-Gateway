@@ -5,7 +5,9 @@ import struct
 import zipfile
 from pathlib import Path
 
-from fastapi import FastAPI
+import httpx
+import pytest
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 import digital_twin_assets_router as assets_router
@@ -618,6 +620,150 @@ def test_import_from_station_fetches_authenticated_companion_glb(tmp_path, monke
             "X-FMU-Access-Key": _FMU_ACCESS_KEY,
         },
     }
+
+
+@pytest.fixture
+def station_import(tmp_path, monkeypatch):
+    http_client = httpx.AsyncClient
+
+    def request_companion(respond, asset_type):
+        monkeypatch.setattr(assets_router.httpx, "AsyncClient", lambda **kwargs: http_client(
+            transport=httpx.MockTransport(respond), **kwargs,
+        ))
+        return _client(tmp_path, station_base_url="http://station.example.test",
+                       station_internal_token="test-station-token").post(
+            "/admin/digital-twin-assets/42/from-fmu",
+            json={"accessKey": _FMU_ACCESS_KEY, "assetType": asset_type},
+            headers={"X-Digital-Twin-Admin-Token": _ADMIN_TOKEN},
+        )
+
+    return request_companion
+
+
+@pytest.mark.parametrize(
+    ("content_type", "length", "status", "detail"),
+    [
+        ("text/html", None, 502, "invalid digital twin asset type"),
+        ("model/gltf-binary", "unknown", 502, "invalid digital twin asset response"),
+        ("model/gltf-binary", "129", 413, "exceeds the size limit"),
+        ("model/gltf-binary", None, 413, "exceeds the size limit"),
+    ],
+)
+def test_station_companion_import_rejects_bad_stream_without_publishing(
+    tmp_path, monkeypatch, station_import, content_type, length, status, detail,
+):
+    class Chunks(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"a" * 70
+            yield b"b" * 70
+
+    def respond(_request):
+        headers = {"content-type": content_type}
+        if length is not None:
+            headers["content-length"] = length
+        return httpx.Response(200, headers=headers, stream=Chunks())
+
+    monkeypatch.setattr(assets_router, "_MAX_SCENE_BYTES", 128)
+    response = station_import(respond, "glb")
+
+    assert response.status_code == status
+    assert detail in response.json()["detail"]
+    assert not (tmp_path / "scenes").exists()
+
+
+@pytest.mark.parametrize(("upstream", "status"), [
+    (httpx.Response(404), 404),
+    (httpx.ReadTimeout("no data"), 504),
+    (httpx.ConnectError("no station"), 502),
+])
+def test_station_companion_import_distinguishes_missing_asset_and_unreachable_station(
+    tmp_path, station_import, upstream, status,
+):
+    def respond(_request):
+        if isinstance(upstream, Exception):
+            raise upstream
+        return upstream
+
+    response = station_import(respond, "auto")
+
+    assert response.status_code == status
+    assert not (tmp_path / "scenes").exists()
+
+
+def test_local_preview_validates_identity_and_publishes_both_companion_formats(tmp_path):
+    models = tmp_path / "fmu-data"
+    models.mkdir()
+    fmu = models / _FMU_ACCESS_KEY
+    fmu.write_bytes(b"local preview model")
+    glb = _glb()
+    webapp = _webapp_archive()
+    fmu.with_suffix(".glb").write_bytes(glb)
+    fmu.with_suffix(".webapp.zip").write_bytes(webapp)
+    root = tmp_path / "scenes"
+    args = {
+        "root": root, "access_key": _FMU_ACCESS_KEY, "fmu_data_root": models,
+        "resolve_local_fmu_path": lambda access_key: models / access_key,
+    }
+    with pytest.raises(ValueError, match="does not match its FMU"):
+        assets_router.store_local_preview_assets(lab_id="local_demo_" + "0" * 24, **args)
+    assert not root.exists()
+
+    lab_id = "local_demo_" + hashlib.sha256(_FMU_ACCESS_KEY.encode()).hexdigest()[:24]
+    assets = assets_router.store_local_preview_assets(lab_id=lab_id, **args)
+    glb_digest = hashlib.sha256(glb).hexdigest()
+    app_digest = hashlib.sha256(webapp).hexdigest()
+    assert assets == [
+        {"path": f"/digital-twin-apps/{lab_id}/{app_digest}/index.html",
+         "contentType": "text/html", "renderer": "threejs-app"},
+        {"path": f"/digital-twin-scenes/{lab_id}/{glb_digest}.glb",
+         "contentType": "model/gltf-binary", "renderer": "glb"},
+    ]
+    assert (root / lab_id / f"{glb_digest}.glb").read_bytes() == glb
+    assert (root / lab_id / app_digest / "index.html").is_file()
+
+
+def test_local_preview_handles_missing_model_and_refuses_resolved_model_outside_data_root(tmp_path):
+    models = tmp_path / "fmu-data"
+    models.mkdir()
+    outside_model = tmp_path / _FMU_ACCESS_KEY
+    outside_model.write_bytes(b"not in the data root")
+    outside_model.with_suffix(".glb").write_bytes(_glb())
+    root = tmp_path / "scenes"
+    args = {
+        "root": root,
+        "lab_id": "local_demo_" + hashlib.sha256(_FMU_ACCESS_KEY.encode()).hexdigest()[:24],
+        "access_key": _FMU_ACCESS_KEY,
+        "fmu_data_root": models,
+    }
+
+    assert assets_router.store_local_preview_assets(
+        resolve_local_fmu_path=lambda key: models / key, **args,
+    ) == []
+    with pytest.raises(ValueError, match="Invalid local preview companion asset path"):
+        assets_router.store_local_preview_assets(
+            resolve_local_fmu_path=lambda _key: outside_model, **args,
+        )
+    assert not root.exists()
+
+
+def test_local_preview_does_not_publish_an_asset_above_the_size_limit(tmp_path, monkeypatch):
+    fmu = tmp_path / _FMU_ACCESS_KEY
+    fmu.touch()
+    fmu.with_suffix(".glb").write_bytes(_glb())
+    monkeypatch.setattr(assets_router, "_MAX_SCENE_BYTES", 4)
+    root = tmp_path / "scenes"
+
+    with pytest.raises(HTTPException) as error:
+        assets_router.store_local_preview_assets(
+            root=root,
+            lab_id="local_demo_" + hashlib.sha256(_FMU_ACCESS_KEY.encode()).hexdigest()[:24],
+            access_key=_FMU_ACCESS_KEY,
+            fmu_data_root=tmp_path,
+            resolve_local_fmu_path=lambda _key: fmu,
+        )
+
+    assert error.value.status_code == 413
+    assert not root.exists()
 
 
 def test_import_from_station_fetches_authenticated_threejs_app(tmp_path, monkeypatch):
