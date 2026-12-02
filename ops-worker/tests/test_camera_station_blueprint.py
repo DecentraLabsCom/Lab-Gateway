@@ -1,5 +1,4 @@
 import json
-from collections.abc import Mapping
 from typing import Any, Literal
 
 from camera_station_blueprint import create_camera_station_blueprint
@@ -15,10 +14,10 @@ def result(stdout, exit_code=0):
 
 def setup_blueprint(
     *, catalog=None, exported=None, register=None, access_key="guac:id:5",
-    host: Mapping[str, Any] | None | Literal["default"] = "default",
+    host: dict[str, Any] | None | Literal["default"] = "default",
 ):
     calls = []
-    selected_host: Mapping[str, Any] | None
+    selected_host: dict[str, Any] | None
     if host == "default":
         selected_host = {"name": "station-1", "address": "192.168.10.32"}
     else:
