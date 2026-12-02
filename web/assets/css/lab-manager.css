@@ -882,6 +882,18 @@ body {
     max-width: 220px;
 }
 
+.camera-network-help {
+    max-width: 760px;
+}
+
+.camera-network-url {
+    grid-column: 1 / -1;
+}
+
+.camera-network-url input {
+    width: 100%;
+}
+
 .mini-table {
     width: 100%;
     border-collapse: collapse;

@@ -13,7 +13,7 @@ or commit either `.env` file.
 | `.env` | Gateway origin, edge ports, Compose services, MySQL credentials, operator tokens, Lite trust settings, camera relay network/configuration, FMU, Ops Worker, AAS, and CORS at the edge. | Contract RPC/wallet configuration owned by the `blockchain-services` backend. |
 | `blockchain-services/.env` | Smart-contract/RPC settings, backend wallet behavior, provider features, and backend CORS/security configuration. | Gateway-only OpenResty and Compose orchestration values. |
 | `ops-worker/hosts.json` or configured host catalog | Non-secret Station addresses, telemetry settings, and a `credential_ref`. | Lab ownership/mappings, WinRM or SSH private credentials, or tokens. |
-| `camera-relay/mediamtx.local.yml` | Optional camera sources, private RTSP credentials and WebRTC configuration. | Camera assignments, which are managed in Lab Manager. |
+| `camera-relay/mediamtx.local.yml` | Advanced MediaMTX and WebRTC settings, TURN credentials and optional static camera paths. | Camera assignments and relay-managed camera source credentials, which are stored in the protected `camera-assignments` volume. |
 
 The setup scripts protect environment files and state directories. On manual
 installations, restrict access to the deployment operator, keep a secure backup

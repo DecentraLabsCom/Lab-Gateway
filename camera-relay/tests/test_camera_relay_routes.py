@@ -153,6 +153,75 @@ def test_station_import_registers_on_demand_paths_and_assigns_without_returning_
     ]
 
 
+def test_lab_manager_adds_a_gateway_reachable_ip_camera_and_keeps_source_private(service):
+    relay, client, admin, _, _ = service
+    password = "camera-secret"
+    response = client.post("/admin/network", json={
+        "camera": "pump-room",
+        "lab": "12",
+        "connection": "5",
+        "label": "Pump room",
+        "profiles": {
+            "low": f"rtsp://operator:{password}@192.168.20.44:554/live/sub",
+            "high": f"rtsp://operator:{password}@192.168.20.44:554/live/main",
+        },
+    }, headers=admin)
+
+    assert response.status_code == 201
+    assert response.json == {"camera": {"id": "pump-room", "profiles": ["low", "high"]}}
+    assert password not in response.get_data(as_text=True)
+    assert relay.media.configured == {
+        "cam-pump-room-low": f"rtsp://operator:{password}@192.168.20.44:554/live/sub",
+        "cam-pump-room-high": f"rtsp://operator:{password}@192.168.20.44:554/live/main",
+    }
+    assert relay.assignments("12", "5") == [
+        {"id": "pump-room", "label": "Pump room"},
+        {"id": "bench", "label": "Workbench"},
+    ]
+    assert relay.managed_sources("pump-room") == [
+        ("pump-room", "high", f"rtsp://operator:{password}@192.168.20.44:554/live/main"),
+        ("pump-room", "low", f"rtsp://operator:{password}@192.168.20.44:554/live/sub"),
+    ]
+
+
+@pytest.mark.parametrize("source", [
+    "http://192.168.20.44/live",
+    "rtsp://203.0.113.10/live",
+    "rtsp://127.0.0.1/live",
+    "rtsp://camera.local/live",
+    "rtsp://192.168.20.44:70000/live",
+    "rtsp://192.168.20.44/live#fragment",
+])
+def test_lab_manager_rejects_unsafe_or_invalid_direct_camera_urls(service, source):
+    _, client, admin, _, _ = service
+
+    response = client.post("/admin/network", json={
+        "camera": "pump-room",
+        "lab": "12",
+        "connection": "5",
+        "label": "Pump room",
+        "profiles": {"low": source},
+    }, headers=admin)
+
+    assert response.status_code == 400
+    assert response.json["code"] == "CAMERA_SOURCE_INVALID"
+
+
+def test_lab_manager_cannot_overwrite_a_configured_gateway_source(service):
+    _, client, admin, _, _ = service
+
+    response = client.post("/admin/network", json={
+        "camera": "bench",
+        "lab": "12",
+        "connection": "5",
+        "label": "Replacement",
+        "profiles": {"low": "rtsp://192.168.20.44/live"},
+    }, headers=admin)
+
+    assert response.status_code == 409
+    assert response.json["code"] == "CAMERA_SOURCE_CONFLICT"
+
+
 def test_station_import_is_idempotent_and_updates_only_relay_managed_paths(service):
     relay, client, admin, _, _ = service
     payload = station_import_payload()

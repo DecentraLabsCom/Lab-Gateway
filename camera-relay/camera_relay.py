@@ -19,6 +19,7 @@ from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
 from flask import Flask, Response, abort, g, jsonify, request
+from werkzeug.exceptions import HTTPException as WerkzeugHTTPException
 
 
 CAMERA_ID = r"[a-z0-9][a-z0-9-]{0,47}"
@@ -27,6 +28,7 @@ LAB_ID = re.compile(r"[1-9][0-9]{0,77}")
 CONNECTION_ID = re.compile(r"[1-9][0-9]{0,9}")
 SESSION_ID = re.compile(r"[a-f0-9]{64}")
 LEASE_SECONDS = 24
+CAMERA_NETWORKS = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 MAX_CAMERAS_PER_LAB = 6
 MAX_PEERS_PER_SESSION = 8
 MAX_PEERS = 48
@@ -225,7 +227,7 @@ class CameraRelay:
         return rows
 
     def import_station_camera(self, camera, lab, connection, label, sources):
-        """Apply Station paths first, then persist them and their lab assignment."""
+        """Apply relay-owned paths first, then persist them and their lab assignment."""
         with self.lock:
             current_assignments = self.assignments(lab, connection)
             current = {row[1]: row[2] for row in self.managed_sources(camera)}
@@ -388,6 +390,49 @@ def station_camera_sources(payload):
     return camera, lab, connection, label.strip(), sources
 
 
+def network_camera_source(value):
+    if not isinstance(value, str) or not 1 <= len(value) <= 1024 or re.search(r"[\s\x00-\x1f\x7f\\#]", value):
+        raise ValueError("Enter a valid RTSP URL for a private IPv4 camera.")
+    try:
+        parsed = urlsplit(value)
+        address = ipaddress.ip_address(parsed.hostname or "")
+        port = parsed.port
+    except (ValueError, TypeError) as error:
+        raise ValueError("Enter a valid RTSP URL for a private IPv4 camera.") from error
+    if (
+        parsed.scheme not in {"rtsp", "rtsps"}
+        or not isinstance(address, ipaddress.IPv4Address)
+        or str(address) != parsed.hostname
+        or not any(address in network for network in CAMERA_NETWORKS)
+        or (port is not None and not 1 <= port <= 65535)
+        or not parsed.path.startswith("/")
+        or parsed.fragment
+    ):
+        raise ValueError("Use an RTSP or RTSPS URL with a private IPv4 address and stream path.")
+    return value
+
+
+def network_camera_payload(payload):
+    if not isinstance(payload, dict) or set(payload) != {"camera", "lab", "connection", "label", "profiles"}:
+        raise ValueError("Camera ID, laboratory, label and RTSP profiles are required.")
+    camera = payload["camera"]
+    lab = payload["lab"]
+    connection = payload["connection"]
+    label = payload["label"]
+    profiles = payload["profiles"]
+    if not isinstance(camera, str) or not re.fullmatch(CAMERA_ID, camera):
+        raise ValueError("Camera ID must use lowercase letters, digits and hyphens.")
+    if not isinstance(lab, str) or not isinstance(connection, str) or not valid_target(lab, connection):
+        raise ValueError("Laboratory or connection is invalid.")
+    if not isinstance(label, str) or not 1 <= len(label.strip()) <= 80:
+        raise ValueError("Camera label must contain 1 to 80 characters.")
+    if not isinstance(profiles, dict) or "low" not in profiles or not set(profiles) <= {"low", "high"}:
+        raise ValueError("A low RTSP profile is required; high is optional.")
+    return camera, lab, connection, label.strip(), {
+        profile: network_camera_source(source) for profile, source in profiles.items()
+    }
+
+
 def create_app(relay, internal_key):
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 48 * 1024
@@ -425,6 +470,19 @@ def create_app(relay, internal_key):
     def import_station_camera():
         camera, lab, connection, label, sources = station_camera_sources(request.get_json(silent=True))
         return jsonify(camera=relay.import_station_camera(camera, lab, connection, label, sources)[0]), 201
+
+    @app.post("/admin/network")
+    def add_network_camera():
+        try:
+            camera, lab, connection, label, sources = network_camera_payload(request.get_json(silent=True))
+        except ValueError as error:
+            return jsonify(error=str(error), code="CAMERA_SOURCE_INVALID"), 400
+        try:
+            registered = relay.import_station_camera(camera, lab, connection, label, sources)[0]
+        except WerkzeugHTTPException as error:
+            code = "CAMERA_SOURCE_CONFLICT" if error.code == 409 else "CAMERA_ASSIGNMENT_INVALID"
+            return jsonify(error=error.description, code=code), error.code
+        return jsonify(camera=registered), 201
 
     @app.get("/admin/labs/<lab>/<connection>")
     def assignments(lab, connection):

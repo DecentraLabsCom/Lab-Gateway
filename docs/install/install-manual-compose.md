@@ -444,6 +444,11 @@ For physical-laboratory camera video, initialize the private MediaMTX file if
 it does not already exist, then add the camera profile and viewer network
 settings to `.env`:
 
+Directly reachable IP cameras can then be added from **Lab Manager → Cameras**;
+they do not need Lab Station inventory. The Station camera section is for USB
+cameras and cameras reachable only from the Station. The private file remains
+available for advanced MediaMTX paths and TURN configuration.
+
 ```bash
 if [ ! -e camera-relay/mediamtx.local.yml ]; then
   install -m 600 camera-relay/mediamtx.example.yml camera-relay/mediamtx.local.yml

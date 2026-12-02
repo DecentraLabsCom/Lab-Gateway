@@ -133,8 +133,69 @@ def test_station_failure_is_sanitized_and_relay_failure_is_reported():
 
     client, _ = setup_blueprint(catalog="not json")
     unavailable = client.get("/api/camera-station/labs/12/5/sources")
-    assert unavailable.status_code == 503
-    assert unavailable.json["code"] == "STATION_CAMERA_INVENTORY_UNAVAILABLE"
+    assert unavailable.status_code == 502
+    assert unavailable.json["code"] == "STATION_CAMERA_INVENTORY_INVALID"
+
+
+def test_catalog_failure_exposes_a_sanitized_station_reason_and_transport():
+    from camera_station_blueprint import create_camera_station_blueprint
+    from flask import Flask
+
+    app = Flask(__name__)
+    app.register_blueprint(create_camera_station_blueprint(
+        resolve_host_by_lab=lambda _lab: {"name": "station-1"},
+        resolve_lab_access_key=lambda _lab: "guac:id:5",
+        run_station_command=lambda *_args: {
+            "exitCode": 2,
+            "stderr": "Camera command failed for rtsp://operator:source-secret@192.168.10.44/live.",
+            "transport": "ssh",
+        },
+        register_camera=lambda **_kwargs: {},
+    ))
+
+    response = app.test_client().get("/api/camera-station/labs/12/5/sources")
+
+    assert response.status_code == 503
+    assert response.json == {
+        "error": "Station camera command failed (exit code 2): Camera command failed for rtsp://[credentials]@192.168.10.44/live.",
+        "code": "STATION_CAMERA_COMMAND_FAILED",
+        "transport": "ssh",
+    }
+
+
+def test_catalog_preserves_station_transport_errors():
+    from camera_station_blueprint import create_camera_station_blueprint
+    from flask import Flask
+    from station_errors import StationUnreachable
+
+    def run_station_command(*_args):
+        raise StationUnreachable("SSH host key confirmation is required", "ssh")
+
+    app = Flask(__name__)
+    app.register_blueprint(create_camera_station_blueprint(
+        resolve_host_by_lab=lambda _lab: {"name": "station-1"},
+        resolve_lab_access_key=lambda _lab: "guac:id:5",
+        run_station_command=run_station_command,
+        register_camera=lambda **_kwargs: {},
+    ))
+
+    response = app.test_client().get("/api/camera-station/labs/12/5/sources")
+
+    assert response.status_code == 502
+    assert response.json == {
+        "error": "SSH host key confirmation is required",
+        "code": "STATION_UNREACHABLE",
+        "transport": "ssh",
+    }
+
+
+def test_empty_station_inventory_is_successful_and_not_reported_as_unavailable():
+    client, _ = setup_blueprint(catalog=json.dumps({"cameras": []}))
+
+    response = client.get("/api/camera-station/labs/12/5/sources")
+
+    assert response.status_code == 200
+    assert response.json == {"cameras": []}
 
 
 def test_gateway_camera_capacity_conflict_is_returned_without_internal_details():

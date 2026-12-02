@@ -12,12 +12,47 @@ from camera_station_service import (
     parse_station_camera_catalog,
     parse_station_camera_export,
 )
+from station_errors import StationError
 
 
 LAB_ID = re.compile(r"^[1-9][0-9]{0,77}$")
 CONNECTION_ID = re.compile(r"^[1-9][0-9]{0,9}$")
 ACCESS_KEY = re.compile(r"^guac:id:([1-9][0-9]{0,9})$")
 CAMERA_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
+
+
+class StationCameraCommandFailure(RuntimeError):
+    def __init__(self, message, transport):
+        super().__init__(message)
+        self.message = message
+        self.transport = transport
+
+
+def station_error_response(error):
+    if isinstance(error, StationCameraCommandFailure):
+        status = 503
+        code = "STATION_CAMERA_COMMAND_FAILED"
+    elif isinstance(error, StationError):
+        status = 401 if error.code == "STATION_AUTH_FAILED" else 409 if error.code in {
+            "STATION_TRUST_REQUIRED", "STATION_TRUST_MISMATCH"
+        } else 502
+        code = error.code
+    else:
+        status = 502
+        code = "STATION_CAMERA_INVENTORY_INVALID"
+    payload = {"error": error.message if hasattr(error, "message") else str(error), "code": code}
+    transport = getattr(error, "transport", None)
+    if transport:
+        payload["transport"] = transport
+    return jsonify(payload), status
+
+
+def safe_station_detail(value):
+    if not isinstance(value, str):
+        return ""
+    detail = re.sub(r"[\x00-\x1f\x7f]+", " ", value).strip()
+    detail = re.sub(r"(?i)(rtsps?://)[^/@\s]+@", r"\1[credentials]@", detail)
+    return detail[:240]
 
 
 def create_camera_station_blueprint(
@@ -53,7 +88,17 @@ def create_camera_station_blueprint(
         except (TypeError, ValueError):
             exit_code = 2
         if exit_code >= 2:
-            raise CameraStationError("Station camera management is unavailable")
+            detail = safe_station_detail(result.get("stderr"))
+            if not detail:
+                message = safe_station_detail(result.get("message"))
+                if message not in {"failure", "Station camera inventory read", "Station camera source exported"}:
+                    detail = message
+            explanation = f": {detail}" if detail else "."
+            transport = result.get("transport")
+            raise StationCameraCommandFailure(
+                f"Station camera command failed (exit code {exit_code}){explanation}",
+                transport if isinstance(transport, str) else None,
+            )
         stdout = result.get("stdout")
         if not isinstance(stdout, str):
             raise CameraStationError("Station camera response is invalid")
@@ -66,8 +111,10 @@ def create_camera_station_blueprint(
             return failure
         try:
             cameras = parse_station_camera_catalog(command_stdout(host, ["catalog"]))
+        except (StationCameraCommandFailure, StationError) as error:
+            return station_error_response(error)
         except CameraStationError:
-            return jsonify(error="Station camera inventory is unavailable or invalid", code="STATION_CAMERA_INVENTORY_UNAVAILABLE"), 503
+            return jsonify(error="Station returned an invalid camera inventory", code="STATION_CAMERA_INVENTORY_INVALID"), 502
         except Exception:
             return jsonify(error="Station camera inventory is unavailable", code="STATION_CAMERA_INVENTORY_UNAVAILABLE"), 503
         return jsonify(cameras=cameras)
@@ -100,6 +147,8 @@ def create_camera_station_blueprint(
                 connection_id=connection_id,
                 label=label.strip(),
             )
+        except (StationCameraCommandFailure, StationError) as error:
+            return station_error_response(error)
         except CameraStationError:
             return jsonify(error="Station camera source could not be validated", code="STATION_CAMERA_SOURCE_INVALID"), 422
         except CameraRelayConflict:

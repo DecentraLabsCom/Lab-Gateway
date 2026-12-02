@@ -458,6 +458,11 @@ Para vídeo de cámaras de laboratorios físicos, inicializa el archivo privado
 de MediaMTX solo si todavía no existe y añade el perfil de cámaras y la red de
 vídeo accesible por los clientes a `.env`:
 
+Las camaras IP accesibles directamente desde el Gateway se anaden desde
+**Lab Manager → Cameras** y no necesitan inventario previo en Lab Station.
+La seccion de la Station es para camaras USB o accesibles solo desde ella.
+El archivo privado queda para ajustes avanzados de MediaMTX y TURN.
+
 ```bash
 if [ ! -e camera-relay/mediamtx.local.yml ]; then
   install -m 600 camera-relay/mediamtx.example.yml camera-relay/mediamtx.local.yml

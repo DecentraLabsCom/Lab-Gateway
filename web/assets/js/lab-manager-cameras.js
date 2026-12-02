@@ -13,17 +13,37 @@ document.addEventListener('DOMContentLoaded', () => {
     const source = get('Source');
     const label = get('Label');
     const assign = get('Assign');
+    const networkSection = get('NetworkSection');
+    const networkForm = get('NetworkForm');
+    const networkId = get('NetworkId');
+    const networkLabel = get('NetworkLabel');
+    const networkLow = get('NetworkLow');
+    const networkHigh = get('NetworkHigh');
+    const networkAdd = get('NetworkAdd');
     const refresh = get('Refresh');
     let sources = [];
     let stationSources = [];
     let generation = 0;
     let busy = false;
+    let relayError = '';
 
     async function request(url, options) {
-        const response = await fetch(url, { cache: 'no-store', ...options });
+        let response;
+        try {
+            response = await fetch(url, { cache: 'no-store', ...options });
+        } catch (error) {
+            error.url = url;
+            throw error;
+        }
         if (!response.ok) {
-            const error = new Error(`Camera request failed (${response.status})`);
+            let payload = {};
+            try { payload = await response.json(); } catch { /* Upstream may return a non-JSON error. */ }
+            const error = new Error(payload.error || `Camera request failed (${response.status})`);
             error.status = response.status;
+            error.url = url;
+            error.code = payload.code;
+            error.detail = payload.error;
+            error.transport = payload.transport;
             throw error;
         }
         if (response.status === 204) return null;
@@ -33,10 +53,36 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function errorMessage(error) {
-        if (error.status === 503) return 'Camera relay or laboratory catalog is unavailable.';
+        if (error.url === '/lab-admin/labs' && !error.detail) {
+            const statusCode = error.status ? ` (HTTP ${error.status})` : '';
+            return `Physical laboratory catalog is unavailable${statusCode}.`;
+        }
+        const relayRequest = error.url && error.url.startsWith(root) && !error.url.startsWith(`${root}stations/`);
+        if (relayRequest && (!error.detail || error.detail === 'Camera relay or source is unavailable.')) {
+            if (error.status === 503 || error.status === 502 || !error.status) {
+                const statusCode = error.status ? ` (HTTP ${error.status})` : '';
+                return `Gateway camera relay is unavailable${statusCode}. Check that camera-relay is running and can read its MediaMTX configuration.`;
+            }
+            if (error.status === 404) {
+                return 'Gateway camera relay endpoint not found (HTTP 404). Check that the cameras profile and OpenResty routes are enabled.';
+            }
+            if (error.status) return `Gateway camera relay request failed (HTTP ${error.status}).`;
+        }
+        if (error.detail) return error.detail;
         if (error.status === 401 || error.status === 403) return 'Lab Manager access is required.';
         if (error.status === 409) return 'This laboratory already has six cameras.';
         return 'The camera settings could not be loaded or saved.';
+    }
+
+    function stationErrorMessage(error) {
+        if (error.detail) {
+            const transport = error.transport ? ` (${error.transport.toUpperCase()})` : '';
+            return `${error.detail}${transport}`;
+        }
+        if (error.code === 'STATION_NOT_MAPPED') return 'No Lab Station is mapped to this lab in Operations.';
+        if (error.code === 'CAMERA_LAB_CHANGED') return 'The lab connection changed. Refresh Lab Manager and try again.';
+        if (error.status === 404) return 'No Lab Station is mapped to this lab in Operations.';
+        return `Station camera inventory request failed (${error.status || 'network error'}).`;
     }
 
     function renderAssignments(cameras) {
@@ -58,7 +104,8 @@ document.addEventListener('DOMContentLoaded', () => {
         source.replaceChildren(...available.map(item => new Option(item.id, item.id)));
         form.hidden = !available.length;
         status.textContent = cameras.length ? '' : 'No cameras assigned to this laboratory.';
-        if (!sources.length) status.textContent = 'No camera sources configured in the relay.';
+        if (relayError) status.textContent = relayError;
+        else if (!sources.length) status.textContent = 'No camera sources configured in the relay. Add a Gateway-reachable IP camera below or import one from Lab Station.';
     }
 
     function renderStationSources(cameras, assignments) {
@@ -87,7 +134,7 @@ document.addEventListener('DOMContentLoaded', () => {
         stationTable.hidden = !cameras.length;
         stationStatus.textContent = cameras.length
             ? 'Configured cameras found on the Station. Choose a label and import one to this laboratory.'
-            : 'No cameras are configured on the Station.';
+            : 'No cameras are configured on the Station. Add a Gateway-reachable IP camera above, or configure USB or Station-only cameras on the Station first.';
     }
 
     async function loadAssignments() {
@@ -95,13 +142,16 @@ document.addEventListener('DOMContentLoaded', () => {
         form.hidden = true;
         get('Assignments').hidden = true;
         if (!lab.value) {
-            status.textContent = lab.options.length > 1 ? 'Select a physical laboratory.' : 'No physical laboratories found.';
+            const selectionMessage = lab.options.length > 1 ? 'Select a physical laboratory.' : 'No physical laboratories found.';
+            status.textContent = relayError ? `${relayError} ${selectionMessage}` : selectionMessage;
             stationSection.hidden = true;
+            networkSection.hidden = true;
             return;
         }
         status.textContent = 'Loading camera assignments…';
         stationSection.hidden = false;
-        stationStatus.textContent = 'Checking the Station remote connection…';
+        networkSection.hidden = false;
+        stationStatus.textContent = 'Checking the Station camera inventory…';
         const [labId, connectionId] = lab.value.split('/');
         const [assignmentResult, stationResult] = await Promise.allSettled([
             request(`${root}labs/${lab.value}`),
@@ -112,7 +162,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (assignmentResult.status === 'fulfilled') {
             renderAssignments(assignments);
         } else {
-            status.textContent = errorMessage(assignmentResult.reason);
+            status.textContent = relayError || errorMessage(assignmentResult.reason);
         }
         if (stationResult.status === 'fulfilled') {
             renderStationSources(stationResult.value.cameras, assignments);
@@ -120,33 +170,48 @@ document.addEventListener('DOMContentLoaded', () => {
             stationSources = [];
             stationRows.replaceChildren();
             stationTable.hidden = true;
-            stationStatus.textContent = stationResult.reason.status === 404
-                ? 'No Station is mapped to this lab in Operations.'
-                : 'The Station is not reachable or camera inventory is unavailable.';
+            stationStatus.textContent = stationErrorMessage(stationResult.reason);
         }
     }
 
     async function load() {
         ++generation;
         const selected = lab.value;
+        relayError = '';
+        sources = [];
         refresh.disabled = true;
         lab.disabled = true;
         form.hidden = true;
         get('Assignments').hidden = true;
+        networkSection.hidden = true;
         stationSection.hidden = true;
         status.textContent = 'Loading laboratories and camera sources…';
         try {
-            const [catalog, inventory] = await Promise.all([
+            const [catalogResult, inventoryResult] = await Promise.allSettled([
                 request('/lab-admin/labs'), request(`${root}sources`),
             ]);
-            sources = inventory.sources;
+            if (catalogResult.status === 'rejected') {
+                lab.replaceChildren(new Option('Physical laboratory catalog unavailable', ''));
+                lab.disabled = true;
+                status.textContent = errorMessage(catalogResult.reason);
+                return;
+            }
+            const catalog = catalogResult.value;
+            if (inventoryResult.status === 'fulfilled') {
+                sources = inventoryResult.value.sources;
+            } else {
+                relayError = errorMessage(inventoryResult.reason);
+            }
+            const gatewayId = inventoryResult.status === 'fulfilled'
+                ? inventoryResult.value.gatewayId
+                : window.location.host;
             const options = [new Option('Select a physical laboratory', '')];
-            for (const item of catalog.labs) {
+            for (const item of catalog.labs || []) {
                 const id = String(item.labId ?? '');
                 const connection = /^guac:id:([1-9][0-9]{0,9})$/.exec(item.accessKey || '');
                 if (!/^[1-9][0-9]{0,77}$/.test(id) || Number(item.resourceType) === 1 || !connection
                     || Number(connection[1]) > 2147483647) continue;
-                if (!URL.canParse(item.accessURI) || new URL(item.accessURI).host !== inventory.gatewayId) continue;
+                if (!URL.canParse(item.accessURI) || new URL(item.accessURI).host !== gatewayId) continue;
                 const name = item.title || item.name || `Lab ${id}`;
                 options.push(new Option(`${name} (#${id})`, `${id}/${connection[1]}`));
             }
@@ -221,10 +286,48 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    async function addNetworkCamera(event) {
+        event.preventDefault();
+        if (busy || !lab.value) return;
+        const camera = networkId.value.trim();
+        const cameraLabel = networkLabel.value.trim();
+        const low = networkLow.value.trim();
+        const high = networkHigh.value.trim();
+        if (!camera || !cameraLabel || !low) {
+            status.textContent = 'Enter a camera ID, label and low-profile RTSP URL.';
+            return;
+        }
+        const [labId, connectionId] = lab.value.split('/');
+        const profiles = { low };
+        if (high) profiles.high = high;
+        busy = true;
+        lab.disabled = true;
+        refresh.disabled = true;
+        networkAdd.disabled = true;
+        status.textContent = `Adding ${camera} and assigning it to this laboratory…`;
+        try {
+            await request(`${root}network`, {
+                method: 'POST',
+                headers: { 'X-Camera-Request': '1', 'Content-Type': 'application/json' },
+                body: JSON.stringify({ camera, lab: labId, connection: connectionId, label: cameraLabel, profiles }),
+            });
+            networkForm.reset();
+            await load();
+        } catch (error) {
+            status.textContent = errorMessage(error);
+        } finally {
+            lab.disabled = false;
+            refresh.disabled = false;
+            networkAdd.disabled = false;
+            busy = false;
+        }
+    }
+
     form.addEventListener('submit', event => {
         event.preventDefault();
         if (label.value.trim()) void changeAssignment(source.value, 'PUT', { label: label.value.trim() });
     });
+    networkForm.addEventListener('submit', addNetworkCamera);
     lab.addEventListener('change', loadAssignments);
     refresh.addEventListener('click', load);
     document.addEventListener('lab-manager:tab-activated', event => {
