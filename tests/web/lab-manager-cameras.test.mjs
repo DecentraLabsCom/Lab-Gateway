@@ -19,7 +19,7 @@ class Element {
     setAttribute(name, value) { this.attributes ||= {}; this.attributes[name] = value; }
     replaceChildren(...children) {
         this.children = children;
-        if (this.id === 'lmCameraLab') this.options = children;
+        if (['lmCameraLab', 'lmCameraStationLab', 'lmCameraSource'].includes(this.id)) this.options = children;
     }
     append(...children) { this.children.push(...children); }
     reset() { this.resetCalled = true; }
@@ -49,243 +49,198 @@ function response(payload, status = 200, gatewayId = null) {
     };
 }
 
-test('Lab Manager imports and assigns a Station camera using its selected lab connection', async () => {
+const elementNames = [
+    'SourceStatus', 'Sources', 'SourceRows', 'SourceRefresh',
+    'NetworkForm', 'NetworkId', 'NetworkLow', 'NetworkHigh', 'NetworkAdd',
+    'StationLab', 'StationStatus', 'StationSources', 'StationRows',
+    'AssignmentStatus', 'AssignmentRefresh', 'Lab', 'Assignments', 'Rows',
+    'Form', 'Source', 'Label', 'Assign',
+];
+
+async function start(fetch) {
     const source = await readFile(new URL('../../web/assets/js/lab-manager-cameras.js', import.meta.url), 'utf8');
-    const names = ['Lab', 'Status', 'Form', 'Rows', 'Source', 'Label', 'Assign', 'Refresh', 'Assignments',
-        'StationSection', 'StationStatus', 'StationSources', 'StationRows', 'NetworkSection', 'NetworkForm',
-        'NetworkId', 'NetworkLabel', 'NetworkLow', 'NetworkHigh', 'NetworkAdd'];
-    const elements = new Map(names.map(name => [`lmCamera${name}`, new Element(`lmCamera${name}`)]));
+    const elements = new Map(elementNames.map(name => [`lmCamera${name}`, new Element(`lmCamera${name}`)]));
     const documentListeners = {};
-    const calls = [];
     const document = {
         getElementById: id => elements.get(id) || null,
         createElement: name => new Element(name),
         addEventListener: (name, callback) => { documentListeners[name] = callback; },
     };
-
-    async function fetch(url, options = {}) {
-        calls.push({ url, options });
-        if (url === '/lab-admin/labs') {
-            return response({ labs: [{
-                labId: '12', resourceType: 0, accessKey: 'guac:id:5',
-                accessURI: 'https://gateway.example/lab', title: 'Physics lab',
-            }] });
-        }
-        if (url === '/ops/cameras/sources') {
-            return response({ sources: [{ id: 'workbench', profiles: ['low'] }] }, 200, 'gateway.example');
-        }
-        if (url === '/ops/cameras/network') {
-            assert.equal(options.method, 'POST');
-            return response({ camera: { id: 'overhead', profiles: ['low', 'high'] } }, 201);
-        }
-        if (url === '/ops/cameras/labs/12/5') return response({ cameras: [] });
-        if (url === '/ops/cameras/stations/labs/12/5/sources') {
-            return response({ cameras: [{ id: 'workbench', profiles: ['low', 'high'] }] });
-        }
-        if (url.endsWith('/cameras/workbench/import')) {
-            assert.equal(options.method, 'POST');
-            assert.equal(options.headers['X-Camera-Request'], '1');
-            return response({ camera: { id: 'workbench', profiles: ['low', 'high'] } }, 201);
-        }
-        throw new Error(`Unexpected fetch ${url}`);
-    }
-
     vm.runInNewContext(source, {
         document,
         fetch,
         URL,
+        window: { location: { host: 'gateway.example' } },
         Option: class {
             constructor(text, value) { this.text = text; this.value = value; }
         },
         console,
     });
     documentListeners.DOMContentLoaded();
-    await elements.get('lmCameraRefresh').listeners.click();
+    await elements.get('lmCameraSourceRefresh').listeners.click();
+    return elements;
+}
 
-    const lab = elements.get('lmCameraLab');
-    lab.value = '12/5';
-    await lab.listeners.change();
-    const row = elements.get('lmCameraStationRows').children[0];
-    const controls = row.cells[2].children[0];
-    const [label, button] = controls.children;
-    label.value = 'Optics bench';
-    await button.listeners.click();
+function labs() {
+    return { labs: [{
+        labId: '12', resourceType: 0, accessKey: 'guac:id:5',
+        accessURI: 'https://gateway.example/lab', title: 'Physics lab',
+    }] };
+}
 
-    const importCall = calls.find(call => call.url.endsWith('/cameras/workbench/import'));
-    assert.ok(importCall);
-    assert.equal(importCall.url, '/ops/cameras/stations/labs/12/5/cameras/workbench/import');
-    assert.deepEqual(JSON.parse(importCall.options.body), { label: 'Optics bench' });
-    assert.equal(elements.get('lmCameraStationStatus').textContent,
-        'Configured cameras found on the Station. Choose a label and import one to this laboratory.');
+test('a Gateway IP camera is saved without selecting a lab and can be assigned separately', async () => {
+    const calls = [];
+    let sourceSaved = false;
+    let assignmentSaved = false;
+    const elements = await start(async (url, options = {}) => {
+        calls.push({ url, options });
+        if (url === '/lab-admin/labs') return response(labs());
+        if (url === '/ops/cameras/sources') {
+            return response({ sources: sourceSaved ? [{ id: 'overhead', profiles: ['low', 'high'] }] : [] }, 200, 'gateway.example');
+        }
+        if (url === '/ops/cameras/network') {
+            assert.equal(options.method, 'POST');
+            sourceSaved = true;
+            return response({ camera: { id: 'overhead', profiles: ['low', 'high'] } }, 201);
+        }
+        if (url === '/ops/cameras/labs/12/5') return response({ cameras: assignmentSaved
+            ? [{ id: 'overhead', label: 'Overhead view' }] : [] });
+        if (url === '/ops/cameras/labs/12/5/overhead') {
+            assert.equal(options.method, 'PUT');
+            assignmentSaved = true;
+            return response(null, 204);
+        }
+        throw new Error(`Unexpected fetch ${url}`);
+    });
 
-    const networkForm = elements.get('lmCameraNetworkForm');
-    assert.equal(elements.get('lmCameraNetworkSection').hidden, false);
+    const form = elements.get('lmCameraNetworkForm');
     elements.get('lmCameraNetworkId').value = 'overhead';
-    elements.get('lmCameraNetworkLabel').value = 'Overhead view';
     elements.get('lmCameraNetworkLow').value = 'rtsp://operator:secret@192.168.10.44/live/sub';
     elements.get('lmCameraNetworkHigh').value = 'rtsp://operator:secret@192.168.10.44/live/main';
-    await networkForm.listeners.submit({ preventDefault() {} });
+    await form.listeners.submit({ preventDefault() {} });
 
-    const networkCall = calls.find(call => call.url === '/ops/cameras/network');
-    assert.ok(networkCall);
-    assert.deepEqual(JSON.parse(networkCall.options.body), {
+    const saveCall = calls.find(call => call.url === '/ops/cameras/network');
+    assert.ok(saveCall, 'the source form works before any target laboratory is selected');
+    assert.deepEqual(JSON.parse(saveCall.options.body), {
         camera: 'overhead',
-        lab: '12',
-        connection: '5',
-        label: 'Overhead view',
         profiles: {
             low: 'rtsp://operator:secret@192.168.10.44/live/sub',
             high: 'rtsp://operator:secret@192.168.10.44/live/main',
         },
     });
+    assert.equal(elements.get('lmCameraSourceRows').children.length, 1);
+    assert.equal(elements.get('lmCameraLab').value, '');
+    assert.equal(calls.some(call => call.url.startsWith('/ops/cameras/stations/')), false);
+    assert.equal(calls.some(call => call.url === '/ops/cameras/labs/12/5'), false);
+
+    const lab = elements.get('lmCameraLab');
+    lab.value = '12/5';
+    await lab.listeners.change();
+    elements.get('lmCameraSource').value = 'overhead';
+    elements.get('lmCameraLabel').value = 'Overhead view';
+    await elements.get('lmCameraForm').listeners.submit({ preventDefault() {} });
+
+    const assignmentCall = calls.find(call => call.url === '/ops/cameras/labs/12/5/overhead');
+    assert.ok(assignmentCall);
+    assert.deepEqual(JSON.parse(assignmentCall.options.body), { label: 'Overhead view' });
+    assert.equal(elements.get('lmCameraRows').children.length, 1);
 });
 
-test('Lab Manager shows the Station inventory error returned by Operations', async () => {
-    const source = await readFile(new URL('../../web/assets/js/lab-manager-cameras.js', import.meta.url), 'utf8');
-    const names = ['Lab', 'Status', 'Form', 'Rows', 'Source', 'Label', 'Assign', 'Refresh', 'Assignments',
-        'StationSection', 'StationStatus', 'StationSources', 'StationRows', 'NetworkSection', 'NetworkForm'];
-    const elements = new Map(names.map(name => [`lmCamera${name}`, new Element(`lmCamera${name}`)]));
-    const documentListeners = {};
-    const document = {
-        getElementById: id => elements.get(id) || null,
-        createElement: name => new Element(name),
-        addEventListener: (name, callback) => { documentListeners[name] = callback; },
-    };
-    async function fetch(url) {
-        if (url === '/lab-admin/labs') {
-            return response({ labs: [{ labId: '12', resourceType: 0, accessKey: 'guac:id:5',
-                accessURI: 'https://gateway.example/lab' }] });
+test('a Station camera is saved as a source without assigning it to the Station laboratory', async () => {
+    const calls = [];
+    let sourceSaved = false;
+    const elements = await start(async (url, options = {}) => {
+        calls.push({ url, options });
+        if (url === '/lab-admin/labs') return response(labs());
+        if (url === '/ops/cameras/sources') {
+            return response({ sources: sourceSaved ? [{ id: 'workbench', profiles: ['low'] }] : [] }, 200, 'gateway.example');
         }
-        if (url === '/ops/cameras/sources') return response({ sources: [] }, 200, 'gateway.example');
-        if (url === '/ops/cameras/labs/12/5') return response({ cameras: [] });
         if (url === '/ops/cameras/stations/labs/12/5/sources') {
-            return response({
-                error: 'Station camera command failed (exit code 2): Camera command is unavailable on this build.',
-                code: 'STATION_CAMERA_COMMAND_FAILED',
-                transport: 'ssh',
-            }, 503);
+            return response({ cameras: [{ id: 'workbench', profiles: ['low'] }] });
+        }
+        if (url === '/ops/cameras/stations/labs/12/5/cameras/workbench/import') {
+            assert.equal(options.method, 'POST');
+            assert.equal(options.body, undefined);
+            sourceSaved = true;
+            return response({ camera: { id: 'workbench', profiles: ['low'] } }, 201);
         }
         throw new Error(`Unexpected fetch ${url}`);
-    }
-    vm.runInNewContext(source, {
-        document, fetch, URL,
-        Option: class { constructor(text, value) { this.text = text; this.value = value; } },
-        console,
     });
-    documentListeners.DOMContentLoaded();
-    await elements.get('lmCameraRefresh').listeners.click();
-    const lab = elements.get('lmCameraLab');
-    lab.value = '12/5';
-    await lab.listeners.change();
 
-    assert.equal(elements.get('lmCameraStationStatus').textContent,
-        'Station camera command failed (exit code 2): Camera command is unavailable on this build. (SSH)');
-    assert.equal(elements.get('lmCameraNetworkSection').hidden, false);
+    const stationLab = elements.get('lmCameraStationLab');
+    stationLab.value = '12/5';
+    await stationLab.listeners.change();
+    const row = elements.get('lmCameraStationRows').children[0];
+    const saveButton = row.cells[2].children[0];
+    assert.equal(saveButton.textContent, 'Save source to Gateway');
+    await saveButton.listeners.click();
+
+    assert.ok(calls.some(call => call.url === '/ops/cameras/stations/labs/12/5/cameras/workbench/import'));
+    assert.equal(elements.get('lmCameraLab').value, '', 'the destination lab remains unselected');
+    assert.equal(elements.get('lmCameraSourceRows').children.length, 1);
+    assert.equal(calls.some(call => call.url === '/ops/cameras/labs/12/5'), false);
 });
 
-test('an empty Station inventory is distinct from an unavailable inventory and directs IP setup to the Gateway form', async () => {
-    const source = await readFile(new URL('../../web/assets/js/lab-manager-cameras.js', import.meta.url), 'utf8');
-    const names = ['Lab', 'Status', 'Form', 'Rows', 'Source', 'Label', 'Assign', 'Refresh', 'Assignments',
-        'StationSection', 'StationStatus', 'StationSources', 'StationRows', 'NetworkSection', 'NetworkForm'];
-    const elements = new Map(names.map(name => [`lmCamera${name}`, new Element(`lmCamera${name}`)]));
-    const documentListeners = {};
-    const document = {
-        getElementById: id => elements.get(id) || null,
-        createElement: name => new Element(name),
-        addEventListener: (name, callback) => { documentListeners[name] = callback; },
-    };
-    async function fetch(url) {
-        if (url === '/lab-admin/labs') {
-            return response({ labs: [{ labId: '12', resourceType: 0, accessKey: 'guac:id:5',
-                accessURI: 'https://gateway.example/lab' }] });
-        }
+test('the Station source box shows the exact inventory error while IP source configuration remains available', async () => {
+    const elements = await start(async url => {
+        if (url === '/lab-admin/labs') return response(labs());
         if (url === '/ops/cameras/sources') return response({ sources: [] }, 200, 'gateway.example');
-        if (url === '/ops/cameras/labs/12/5') return response({ cameras: [] });
-        if (url === '/ops/cameras/stations/labs/12/5/sources') return response({ cameras: [] });
+        if (url === '/ops/cameras/stations/labs/12/5/sources') {
+            return response({ error: 'Station camera command failed (exit code 2): inventory command is missing.',
+                code: 'STATION_CAMERA_COMMAND_FAILED', transport: 'ssh' }, 503);
+        }
         throw new Error(`Unexpected fetch ${url}`);
-    }
-    vm.runInNewContext(source, {
-        document, fetch, URL,
-        Option: class { constructor(text, value) { this.text = text; this.value = value; } },
-        console,
     });
-    documentListeners.DOMContentLoaded();
-    await elements.get('lmCameraRefresh').listeners.click();
-    const lab = elements.get('lmCameraLab');
-    lab.value = '12/5';
-    await lab.listeners.change();
 
-    assert.match(elements.get('lmCameraStationStatus').textContent, /No cameras are configured on the Station/);
-    assert.match(elements.get('lmCameraStationStatus').textContent, /Gateway-reachable IP camera/);
-    assert.match(elements.get('lmCameraStatus').textContent, /Add a Gateway-reachable IP camera/);
-    assert.equal(elements.get('lmCameraNetworkSection').hidden, false);
+    const stationLab = elements.get('lmCameraStationLab');
+    stationLab.value = '12/5';
+    await stationLab.listeners.change();
+
+    assert.match(elements.get('lmCameraStationStatus').textContent, /inventory command is missing/);
+    assert.match(elements.get('lmCameraSourceStatus').textContent, /No camera sources configured/);
+    assert.equal(elements.get('lmCameraNetworkForm').hidden, false);
 });
 
-test('Lab Manager identifies a failed camera relay separately from an empty source list', async () => {
-    const source = await readFile(new URL('../../web/assets/js/lab-manager-cameras.js', import.meta.url), 'utf8');
-    const names = ['Lab', 'Status', 'Form', 'Rows', 'Source', 'Label', 'Assign', 'Refresh', 'Assignments',
-        'StationSection', 'StationStatus', 'StationSources', 'StationRows', 'NetworkSection', 'NetworkForm'];
-    const elements = new Map(names.map(name => [`lmCamera${name}`, new Element(`lmCamera${name}`)]));
-    const documentListeners = {};
-    const document = {
-        getElementById: id => elements.get(id) || null,
-        createElement: name => new Element(name),
-        addEventListener: (name, callback) => { documentListeners[name] = callback; },
-    };
-    async function fetch(url) {
-        if (url === '/lab-admin/labs') {
-            return response({ labs: [{ labId: '12', resourceType: 0, accessKey: 'guac:id:5',
-                accessURI: 'https://gateway.example/lab' }] });
-        }
+test('Lab Manager reports a failed relay separately from an empty source catalog and keeps both lab selectors', async () => {
+    const elements = await start(async url => {
+        if (url === '/lab-admin/labs') return response(labs());
         if (url === '/ops/cameras/sources') return response({}, 503);
-        if (url === '/ops/cameras/labs/12/5') return response({}, 503);
-        if (url === '/ops/cameras/stations/labs/12/5/sources') return response({ cameras: [] });
         throw new Error(`Unexpected fetch ${url}`);
-    }
-    vm.runInNewContext(source, {
-        document, fetch, URL, window: { location: { host: 'gateway.example' } },
-        Option: class { constructor(text, value) { this.text = text; this.value = value; } },
-        console,
     });
-    documentListeners.DOMContentLoaded();
-    await elements.get('lmCameraRefresh').listeners.click();
 
-    const lab = elements.get('lmCameraLab');
-    assert.equal(lab.options.length, 2, 'the laboratory list remains available when the relay is down');
-    lab.value = '12/5';
-    await lab.listeners.change();
-
-    assert.match(elements.get('lmCameraStatus').textContent, /Gateway camera relay is unavailable/);
-    assert.match(elements.get('lmCameraStatus').textContent, /HTTP 503/);
-    assert.doesNotMatch(elements.get('lmCameraStatus').textContent, /No camera sources configured/);
-    assert.match(elements.get('lmCameraStationStatus').textContent, /No cameras are configured on the Station/);
+    assert.equal(elements.get('lmCameraLab').options.length, 2);
+    assert.equal(elements.get('lmCameraStationLab').options.length, 2);
+    assert.match(elements.get('lmCameraSourceStatus').textContent, /Gateway camera relay is unavailable/);
+    assert.match(elements.get('lmCameraSourceStatus').textContent, /HTTP 503/);
+    assert.doesNotMatch(elements.get('lmCameraSourceStatus').textContent, /No camera sources configured/);
+    assert.equal(elements.get('lmCameraNetworkForm').hidden, false);
 });
 
-test('Lab Manager identifies a physical laboratory catalog failure separately from the camera relay', async () => {
-    const source = await readFile(new URL('../../web/assets/js/lab-manager-cameras.js', import.meta.url), 'utf8');
-    const names = ['Lab', 'Status', 'Form', 'Rows', 'Source', 'Label', 'Assign', 'Refresh', 'Assignments',
-        'StationSection', 'StationStatus', 'StationSources', 'StationRows', 'NetworkSection', 'NetworkForm'];
-    const elements = new Map(names.map(name => [`lmCamera${name}`, new Element(`lmCamera${name}`)]));
-    const documentListeners = {};
-    const document = {
-        getElementById: id => elements.get(id) || null,
-        createElement: name => new Element(name),
-        addEventListener: (name, callback) => { documentListeners[name] = callback; },
-    };
-    async function fetch(url) {
+test('camera source setup remains independent when the physical laboratory catalog is unavailable', async () => {
+    const elements = await start(async url => {
         if (url === '/lab-admin/labs') return response({}, 503);
-        if (url === '/ops/cameras/sources') return response({ sources: [] }, 200, 'gateway.example');
+        if (url === '/ops/cameras/sources') return response({ sources: [{ id: 'scope', profiles: ['low'] }] }, 200, 'gateway.example');
         throw new Error(`Unexpected fetch ${url}`);
-    }
-    vm.runInNewContext(source, {
-        document, fetch, URL,
-        Option: class { constructor(text, value) { this.text = text; this.value = value; } },
-        console,
     });
-    documentListeners.DOMContentLoaded();
-    await elements.get('lmCameraRefresh').listeners.click();
 
-    assert.match(elements.get('lmCameraStatus').textContent, /Physical laboratory catalog is unavailable/);
-    assert.match(elements.get('lmCameraStatus').textContent, /HTTP 503/);
+    assert.match(elements.get('lmCameraAssignmentStatus').textContent, /Physical laboratory catalog is unavailable/);
     assert.equal(elements.get('lmCameraLab').disabled, true);
+    assert.equal(elements.get('lmCameraSourceRows').children.length, 1);
+    assert.equal(elements.get('lmCameraNetworkForm').hidden, false);
+});
+
+test('an empty Station inventory is successful and is separate from the Gateway camera sources', async () => {
+    const elements = await start(async url => {
+        if (url === '/lab-admin/labs') return response(labs());
+        if (url === '/ops/cameras/sources') return response({ sources: [] }, 200, 'gateway.example');
+        if (url === '/ops/cameras/stations/labs/12/5/sources') return response({ cameras: [] });
+        throw new Error(`Unexpected fetch ${url}`);
+    });
+
+    const stationLab = elements.get('lmCameraStationLab');
+    stationLab.value = '12/5';
+    await stationLab.listeners.change();
+
+    assert.match(elements.get('lmCameraStationStatus').textContent, /No cameras are configured on this Station/);
+    assert.match(elements.get('lmCameraSourceStatus').textContent, /No camera sources configured/);
 });

@@ -38,16 +38,17 @@ camera assignments on each access Gateway.
    its mode to `0600`, and set `CAMERA_RELAY_CONFIG` if you use another path.
    Compose runs the relay as that non-root identity, so a `root:root` file with
    mode `0600` makes MediaMTX fail to start.
-2. For an IP camera on a private IPv4 network reachable directly from the
-   Gateway, add it in **Lab Manager → Cameras → Gateway-reachable IP camera**.
-   Enter a lowercase ID, a display label, its low RTSP URL and an optional high
-   URL. It is registered and assigned to the selected lab in one step; it does
-   not need to be configured or inventoried on Lab Station. The URLs and any
-   embedded credentials are sent to the Gateway over HTTPS and stored in its
-   protected `camera-assignments` volume. Advanced deployments can still add
-   static `cam-<id>-low` / `cam-<id>-high` paths to the private MediaMTX file.
+2. Manage sources and assignments in separate cards under **Lab Manager →
+   Cameras**. In **Camera sources**, add an IP camera on a private IPv4 network
+   reachable directly from the Gateway. Enter a lowercase ID, its low RTSP URL
+   and an optional high URL. This saves the source without selecting a lab or
+   requiring a Station. The URLs and any embedded credentials are sent to the
+   Gateway over HTTPS and stored in its protected `camera-assignments` volume.
    Saving an existing relay-managed ID updates its source URLs; static paths
-   are protected from replacement.
+   are protected from replacement. In **Camera assignments**, select the
+   destination laboratory, choose a saved source and set the label shown to
+   users. Advanced deployments can still add static `cam-<id>-low` /
+   `cam-<id>-high` paths to the private MediaMTX file.
 3. Use H.264 with 8-bit 4:2:0 and zero B-frames for broad browser support.
    Configure each source for video only. Good starting profiles are
    640 × 360 at 8–12 fps and 250–400 kbit/s for `low`, and 1280 × 720 at
@@ -71,14 +72,14 @@ camera assignments on each access Gateway.
    docker compose --profile cameras up -d --build openresty ops-worker camera-relay
    ```
 
-6. In **Lab Manager → Cameras**, select the physical laboratory. Add a new
-   Gateway-reachable IP camera with the form above, or assign an already
-   configured Gateway source with the existing source selector. The **Lab
-   Station cameras** list is loaded through the Station's configured remote
-   management transport; set a display label and click **Import and assign**
-   to transfer and link a camera in one step. An empty inventory is expected
-   when the Station has no cameras configured. USB cameras and IP cameras
-   reachable only from the Station must first be configured there. To unlink a
+6. In **Camera sources**, configure Gateway-reachable IP sources without
+   selecting a laboratory. For a USB camera or an IP camera reachable only
+   from a Station, configure it on the Station first, then select its source
+   laboratory in **Import a camera source from Lab Station** and click **Save
+   source to Gateway**. This registers the camera source only. In the separate
+   **Camera assignments** card, select any destination physical laboratory,
+   choose the saved source and set its display label. An empty inventory is
+   expected when the source Station has no cameras configured. To unlink a
    camera, select **Remove**. Assignments and relay-managed RTSP URLs are
    stored in the `camera-assignments` Compose volume. Reassign cameras in Lab
    Manager if the Guacamole connection ID changes.
@@ -95,13 +96,15 @@ Keep the station-to-Gateway hop on a private lab network or VPN.
 The station generates `gateway-source.yml` with entries for `cam-<id>-low` and,
 for IP cameras with two configured profiles, `cam-<id>-high`. Keep the Station
 mapped to the physical lab in Operations and establish its WinRM HTTPS or SSH
-management connection. In Lab Manager, select that lab; its configured Station
-cameras appear automatically. Click **Import and assign** to read the generated
-block remotely, register its on-demand RTSP paths in the Gateway relay, and
-assign it to the selected lab. The source credential moves directly from the
-Station through Ops Worker to the relay and is never sent to the browser.
-Re-import after changing Station profiles to update them. Each profile pair is
-listed as one camera. The station relays IP profiles without transcoding.
+management connection. In Lab Manager's **Camera sources** card, select the
+lab mapped to that source Station; its configured cameras appear automatically.
+Click **Save source to Gateway** to read the generated block remotely and
+register its on-demand RTSP paths in the relay without assigning it to any lab.
+The source credential moves directly from the Station through Ops Worker to
+the relay and is never sent to the browser. Re-import after changing Station
+profiles to update them. Each profile pair is listed as one camera. Then use
+the **Camera assignments** card to choose a destination lab. The station
+relays IP profiles without transcoding.
 Managed USB capture provides one tunable profile per camera. See the
 [Windows setup](https://github.com/DecentraLabsCom/Lab-Station/blob/main/docs/usb-cameras.md)
 or [Linux setup](https://github.com/DecentraLabsCom/Lab-Station-Linux/blob/main/docs/usb-cameras.md)

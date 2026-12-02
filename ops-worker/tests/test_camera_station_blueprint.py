@@ -1,4 +1,6 @@
 import json
+from collections.abc import Mapping
+from typing import Any, Literal
 
 from camera_station_blueprint import create_camera_station_blueprint
 
@@ -11,9 +13,16 @@ def result(stdout, exit_code=0):
     return {"stdout": stdout, "exitCode": exit_code, "exit_code": exit_code}
 
 
-def setup_blueprint(*, catalog=None, exported=None, register=None, access_key="guac:id:5", host="default"):
+def setup_blueprint(
+    *, catalog=None, exported=None, register=None, access_key="guac:id:5",
+    host: Mapping[str, Any] | None | Literal["default"] = "default",
+):
     calls = []
-    selected_host = {"name": "station-1", "address": "192.168.10.32"} if host == "default" else host
+    selected_host: Mapping[str, Any] | None
+    if host == "default":
+        selected_host = {"name": "station-1", "address": "192.168.10.32"}
+    else:
+        selected_host = host
 
     def run_station_command(target, command, args):
         calls.append((target, command, args))
@@ -57,7 +66,6 @@ def test_import_reads_source_server_side_registers_and_returns_no_credentials():
 
     response = client.post(
         "/api/camera-station/labs/12/5/cameras/workbench/import",
-        json={"label": "Workbench"},
     )
 
     assert response.status_code == 201
@@ -67,8 +75,11 @@ def test_import_reads_source_server_side_registers_and_returns_no_credentials():
     assert calls[1][1:] == ("camera", ["export", "workbench"])
     assert calls[2][0] == "register"
     assert calls[2][1]["profiles"] == {"low": SOURCE}
-    assert calls[2][1]["lab_id"] == "12"
-    assert calls[2][1]["connection_id"] == "5"
+    assert calls[2][1] == {
+        "camera_id": "workbench",
+        "profiles": {"low": SOURCE},
+        "station_address": "192.168.10.32",
+    }
 
 
 def test_import_supports_station_camera_nic_separate_from_management_address():
@@ -79,7 +90,6 @@ def test_import_supports_station_camera_nic_separate_from_management_address():
 
     response = client.post(
         "/api/camera-station/labs/12/5/cameras/workbench/import",
-        json={"label": "Workbench"},
     )
 
     assert response.status_code == 201
@@ -108,11 +118,11 @@ def test_rejects_missing_station_mapping_and_invalid_path_identifiers():
     assert calls == []
 
 
-def test_rejects_invalid_label_and_camera_not_returned_by_station():
+def test_rejects_invalid_camera_id_and_camera_not_returned_by_station():
     client, calls = setup_blueprint()
 
     missing = client.post("/api/camera-station/labs/12/5/cameras/other/import", json={"label": "Other"})
-    invalid = client.post("/api/camera-station/labs/12/5/cameras/workbench/import", json={"label": " "})
+    invalid = client.post("/api/camera-station/labs/12/5/cameras/bad_id/import")
 
     assert missing.status_code == 404
     assert invalid.status_code == 400
@@ -125,7 +135,7 @@ def test_station_failure_is_sanitized_and_relay_failure_is_reported():
 
     client, calls = setup_blueprint(register=failed_register)
 
-    response = client.post("/api/camera-station/labs/12/5/cameras/workbench/import", json={"label": "Bench"})
+    response = client.post("/api/camera-station/labs/12/5/cameras/workbench/import")
     assert response.status_code == 503
     assert PASSWORD not in response.get_data(as_text=True)
     assert "private relay detail" not in response.get_data(as_text=True)
@@ -134,7 +144,9 @@ def test_station_failure_is_sanitized_and_relay_failure_is_reported():
     client, _ = setup_blueprint(catalog="not json")
     unavailable = client.get("/api/camera-station/labs/12/5/sources")
     assert unavailable.status_code == 502
-    assert unavailable.json["code"] == "STATION_CAMERA_INVENTORY_INVALID"
+    payload = unavailable.get_json()
+    assert payload is not None
+    assert payload["code"] == "STATION_CAMERA_INVENTORY_INVALID"
 
 
 def test_catalog_failure_exposes_a_sanitized_station_reason_and_transport():
@@ -198,7 +210,7 @@ def test_empty_station_inventory_is_successful_and_not_reported_as_unavailable()
     assert response.json == {"cameras": []}
 
 
-def test_gateway_camera_capacity_conflict_is_returned_without_internal_details():
+def test_gateway_source_conflict_is_returned_without_internal_details():
     from camera_station_client import CameraRelayConflict
 
     def conflict(**_kwargs):
@@ -208,9 +220,10 @@ def test_gateway_camera_capacity_conflict_is_returned_without_internal_details()
 
     response = client.post(
         "/api/camera-station/labs/12/5/cameras/workbench/import",
-        json={"label": "Workbench"},
     )
 
     assert response.status_code == 409
-    assert response.json["code"] == "CAMERA_IMPORT_CONFLICT"
+    payload = response.get_json()
+    assert payload is not None
+    assert payload["code"] == "CAMERA_SOURCE_CONFLICT"
     assert "private relay conflict" not in response.get_data(as_text=True)

@@ -10,11 +10,13 @@ import signal
 import sqlite3
 import subprocess
 import time
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from threading import Lock, Thread
+from typing import cast
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
@@ -146,7 +148,11 @@ class MediaMTX:
 
 
 def gateway_under_pressure():
-    if os.getloadavg()[0] >= 0.9 * (os.cpu_count() or 1):
+    get_load_average = cast(
+        Callable[[], tuple[float, float, float]] | None,
+        getattr(os, "getloadavg", None),
+    )
+    if get_load_average is not None and get_load_average()[0] >= 0.9 * (os.cpu_count() or 1):
         return True
     try:
         pressure = Path("/sys/fs/cgroup/cpu.pressure").read_text(encoding="utf-8")
@@ -226,15 +232,11 @@ class CameraRelay:
                 ).fetchall()
         return rows
 
-    def import_station_camera(self, camera, lab, connection, label, sources):
-        """Apply relay-owned paths first, then persist them and their lab assignment."""
+    def register_managed_source(self, camera, sources):
+        """Apply relay-owned paths first, then persist their source URLs."""
         with self.lock:
-            current_assignments = self.assignments(lab, connection)
             current = {row[1]: row[2] for row in self.managed_sources(camera)}
             is_managed = bool(current)
-            if len(current_assignments) >= MAX_CAMERAS_PER_LAB and not any(item["id"] == camera for item in current_assignments):
-                abort(409, "This laboratory already has six cameras.")
-
             visible = self.media.profiles()
             if camera in visible and not is_managed:
                 abort(409, "Camera path is already configured outside Lab Manager.")
@@ -253,11 +255,7 @@ class CameraRelay:
                         "INSERT INTO managed_sources VALUES (?, ?, ?)",
                         [(camera, profile, source) for profile, source in sources.items()],
                     )
-                    db.execute("""
-                        INSERT INTO assignments VALUES (?, ?, ?, ?)
-                        ON CONFLICT(lab, connection, camera) DO UPDATE SET label=excluded.label
-                    """, (lab, connection, camera, label))
-                return [{"id": camera, "profiles": [profile for profile in ("low", "high") if profile in sources]}]
+                return {"id": camera, "profiles": [profile for profile in ("low", "high") if profile in sources]}
             except Exception as error:
                 # Restore the previous relay-owned configuration if either the
                 # media API or SQLite fails part way through the import.
@@ -347,20 +345,13 @@ def valid_target(lab, connection):
 
 def station_camera_sources(payload):
     """Validate the service-to-service Station export without echoing secrets."""
-    if not isinstance(payload, dict) or set(payload) != {
-        "camera", "stationAddress", "profiles", "lab", "connection", "label"
-    }:
+    if not isinstance(payload, dict) or set(payload) != {"camera", "stationAddress", "profiles"}:
         abort(400)
     camera = payload["camera"]
-    lab = payload["lab"]
-    connection = payload["connection"]
-    label = payload["label"]
     address = payload["stationAddress"]
     profiles = payload["profiles"]
     if (not isinstance(camera, str) or not re.fullmatch(CAMERA_ID, camera)
-            or not isinstance(lab, str) or not isinstance(connection, str)
-            or not valid_target(lab, connection)
-            or not isinstance(label, str) or not 1 <= len(label.strip()) <= 80):
+            or not isinstance(address, str)):
         abort(400)
     try:
         parsed_address = ipaddress.ip_address(address)
@@ -387,7 +378,7 @@ def station_camera_sources(payload):
                 or parsed.path != expected[profile] or parsed.query or parsed.fragment):
             abort(400)
         sources[profile] = source
-    return camera, lab, connection, label.strip(), sources
+    return camera, sources
 
 
 def network_camera_source(value):
@@ -413,22 +404,15 @@ def network_camera_source(value):
 
 
 def network_camera_payload(payload):
-    if not isinstance(payload, dict) or set(payload) != {"camera", "lab", "connection", "label", "profiles"}:
-        raise ValueError("Camera ID, laboratory, label and RTSP profiles are required.")
+    if not isinstance(payload, dict) or set(payload) != {"camera", "profiles"}:
+        raise ValueError("Camera ID and RTSP profiles are required.")
     camera = payload["camera"]
-    lab = payload["lab"]
-    connection = payload["connection"]
-    label = payload["label"]
     profiles = payload["profiles"]
     if not isinstance(camera, str) or not re.fullmatch(CAMERA_ID, camera):
         raise ValueError("Camera ID must use lowercase letters, digits and hyphens.")
-    if not isinstance(lab, str) or not isinstance(connection, str) or not valid_target(lab, connection):
-        raise ValueError("Laboratory or connection is invalid.")
-    if not isinstance(label, str) or not 1 <= len(label.strip()) <= 80:
-        raise ValueError("Camera label must contain 1 to 80 characters.")
     if not isinstance(profiles, dict) or "low" not in profiles or not set(profiles) <= {"low", "high"}:
         raise ValueError("A low RTSP profile is required; high is optional.")
-    return camera, lab, connection, label.strip(), {
+    return camera, {
         profile: network_camera_source(source) for profile, source in profiles.items()
     }
 
@@ -467,21 +451,21 @@ def create_app(relay, internal_key):
                                 for camera, profiles in sorted(relay.media.profiles().items())])
 
     @app.post("/admin/import")
-    def import_station_camera():
-        camera, lab, connection, label, sources = station_camera_sources(request.get_json(silent=True))
-        return jsonify(camera=relay.import_station_camera(camera, lab, connection, label, sources)[0]), 201
+    def save_station_camera_source():
+        camera, sources = station_camera_sources(request.get_json(silent=True))
+        return jsonify(camera=relay.register_managed_source(camera, sources)), 201
 
     @app.post("/admin/network")
     def add_network_camera():
         try:
-            camera, lab, connection, label, sources = network_camera_payload(request.get_json(silent=True))
+            camera, sources = network_camera_payload(request.get_json(silent=True))
         except ValueError as error:
             return jsonify(error=str(error), code="CAMERA_SOURCE_INVALID"), 400
         try:
-            registered = relay.import_station_camera(camera, lab, connection, label, sources)[0]
+            registered = relay.register_managed_source(camera, sources)
         except WerkzeugHTTPException as error:
-            code = "CAMERA_SOURCE_CONFLICT" if error.code == 409 else "CAMERA_ASSIGNMENT_INVALID"
-            return jsonify(error=error.description, code=code), error.code
+            code = "CAMERA_SOURCE_CONFLICT" if error.code == 409 else "CAMERA_SOURCE_INVALID"
+            return jsonify(error=error.description, code=code), error.code or 400
         return jsonify(camera=registered), 201
 
     @app.get("/admin/labs/<lab>/<connection>")
@@ -544,7 +528,7 @@ def create_app(relay, internal_key):
 
 
 def main():
-    from waitress import create_server
+    from waitress.server import create_server
 
     secret = Path("/run/secrets/ops_internal_auth_token").read_text(encoding="utf-8").strip()
     if not secret:

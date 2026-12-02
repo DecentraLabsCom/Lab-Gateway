@@ -12,22 +12,22 @@ from camera_relay import MediaError
 
 
 class Process:
-    def __init__(self, *, returncode=0, timeout=False):
+    def __init__(self, *, returncode: int | None = 0, timeout: bool = False):
         self.returncode = returncode
         self.timeout = timeout
         self.terminated = False
         self.killed = False
-        self.waits = []
+        self.waits: list[float | None] = []
 
-    def poll(self):
+    def poll(self) -> int | None:
         return self.returncode
 
     def terminate(self):
         self.terminated = True
 
-    def wait(self, timeout=None):
+    def wait(self, timeout: float | None = None):
         self.waits.append(timeout)
-        if self.timeout and len(self.waits) == 1:
+        if self.timeout and len(self.waits) == 1 and timeout is not None:
             raise subprocess.TimeoutExpired("/mediamtx", timeout)
 
     def kill(self):
@@ -76,8 +76,10 @@ def run_main(monkeypatch, *, secret=" internal ", process=None, thread_alive=Fal
         def is_alive(self):
             return thread_alive
 
-    waitress = SimpleNamespace(create_server=lambda *args, **kwargs: server)
+    waitress_server = SimpleNamespace(create_server=lambda *args, **kwargs: server)
+    waitress = SimpleNamespace(server=waitress_server)
     monkeypatch.setitem(sys.modules, "waitress", waitress)
+    monkeypatch.setitem(sys.modules, "waitress.server", waitress_server)
     monkeypatch.setattr(camera_relay, "CameraRelay", Relay)
     monkeypatch.setattr(camera_relay, "Thread", Thread)
     return process, server, installed_signal_handlers

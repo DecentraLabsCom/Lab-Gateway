@@ -31,9 +31,6 @@ def test_register_camera_posts_source_only_to_private_relay_and_returns_sanitize
         camera_id="workbench",
         profiles={"low": SOURCE},
         station_address="192.168.10.32",
-        lab_id="12",
-        connection_id="5",
-        label="Workbench",
     )
 
     assert result == {"camera": {"id": "workbench", "profiles": ["low"]}}
@@ -42,9 +39,6 @@ def test_register_camera_posts_source_only_to_private_relay_and_returns_sanitize
             "camera": "workbench",
             "profiles": {"low": SOURCE},
             "stationAddress": "192.168.10.32",
-            "lab": "12",
-            "connection": "5",
-            "label": "Workbench",
         },
         "headers": {"X-Camera-Key": "internal"},
         "timeout": 8,
@@ -68,9 +62,6 @@ def test_relay_http_failures_do_not_return_the_response_body(status):
             camera_id="workbench",
             profiles={"low": SOURCE},
             station_address="192.168.10.32",
-            lab_id="12",
-            connection_id="5",
-            label="Workbench",
         )
     assert PASSWORD not in str(error.value)
 
@@ -87,9 +78,6 @@ def test_relay_conflicts_are_distinguished_from_service_unavailability():
             camera_id="workbench",
             profiles={"low": SOURCE},
             station_address="192.168.10.32",
-            lab_id="12",
-            connection_id="5",
-            label="Workbench",
         )
     assert error.type.__name__ == "CameraRelayConflict"
 
@@ -103,7 +91,4 @@ def test_relay_response_must_match_imported_camera_and_profiles():
             camera_id="workbench",
             profiles={"low": SOURCE},
             station_address="192.168.10.32",
-            lab_id="12",
-            connection_id="5",
-            label="Workbench",
         )

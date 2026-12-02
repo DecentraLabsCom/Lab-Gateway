@@ -9,7 +9,7 @@ class CameraRelayUnavailable(RuntimeError):
 
 
 class CameraRelayConflict(CameraRelayUnavailable):
-    """The import conflicts with an existing source or lab camera limit."""
+    """The source conflicts with a path already configured outside Lab Manager."""
 
 
 def register_camera_with_relay(
@@ -20,9 +20,6 @@ def register_camera_with_relay(
     camera_id: str,
     profiles: Mapping[str, str],
     station_address: str,
-    lab_id: str,
-    connection_id: str,
-    label: str,
 ) -> Dict[str, Any]:
     """Send source credentials only to the private relay and return its safe result."""
     if not base_url or not internal_token:
@@ -31,9 +28,6 @@ def register_camera_with_relay(
         "camera": camera_id,
         "profiles": dict(profiles),
         "stationAddress": station_address,
-        "lab": lab_id,
-        "connection": connection_id,
-        "label": label,
     }
     try:
         response = post(

@@ -120,13 +120,10 @@ def station_import_payload(camera="workbench", profiles=None):
         "camera": camera,
         "stationAddress": "192.168.10.32",
         "profiles": profiles,
-        "lab": "12",
-        "connection": "5",
-        "label": "Workbench",
     }
 
 
-def test_station_import_registers_on_demand_paths_and_assigns_without_returning_secrets(service):
+def test_station_import_registers_on_demand_paths_without_assigning_or_returning_secrets(service):
     relay, client, admin, _, _ = service
     payload = station_import_payload("workbench", {
         "low": "rtsp://gateway:" + "a" * 48 + "@192.168.10.32:8554/cam-workbench-low",
@@ -142,10 +139,7 @@ def test_station_import_registers_on_demand_paths_and_assigns_without_returning_
         "cam-workbench-low": payload["profiles"]["low"],
         "cam-workbench-high": payload["profiles"]["high"],
     }
-    assert relay.assignments("12", "5") == [
-        {"id": "bench", "label": "Workbench"},
-        {"id": "workbench", "label": "Workbench"},
-    ]
+    assert relay.assignments("12", "5") == [{"id": "bench", "label": "Workbench"}]
     assert relay.media.profiles()["workbench"] == ["low", "high"]
     assert CameraRelay(relay.database, Media()).managed_sources() == [
         ("workbench", "high", payload["profiles"]["high"]),
@@ -153,14 +147,11 @@ def test_station_import_registers_on_demand_paths_and_assigns_without_returning_
     ]
 
 
-def test_lab_manager_adds_a_gateway_reachable_ip_camera_and_keeps_source_private(service):
+def test_lab_manager_saves_a_gateway_reachable_ip_camera_without_a_lab_assignment(service):
     relay, client, admin, _, _ = service
     password = "camera-secret"
     response = client.post("/admin/network", json={
         "camera": "pump-room",
-        "lab": "12",
-        "connection": "5",
-        "label": "Pump room",
         "profiles": {
             "low": f"rtsp://operator:{password}@192.168.20.44:554/live/sub",
             "high": f"rtsp://operator:{password}@192.168.20.44:554/live/main",
@@ -174,14 +165,26 @@ def test_lab_manager_adds_a_gateway_reachable_ip_camera_and_keeps_source_private
         "cam-pump-room-low": f"rtsp://operator:{password}@192.168.20.44:554/live/sub",
         "cam-pump-room-high": f"rtsp://operator:{password}@192.168.20.44:554/live/main",
     }
-    assert relay.assignments("12", "5") == [
-        {"id": "pump-room", "label": "Pump room"},
-        {"id": "bench", "label": "Workbench"},
-    ]
+    assert relay.assignments("12", "5") == [{"id": "bench", "label": "Workbench"}]
     assert relay.managed_sources("pump-room") == [
         ("pump-room", "high", f"rtsp://operator:{password}@192.168.20.44:554/live/main"),
         ("pump-room", "low", f"rtsp://operator:{password}@192.168.20.44:554/live/sub"),
     ]
+
+
+def test_network_source_endpoint_rejects_assignment_fields(service):
+    relay, client, admin, _, _ = service
+
+    response = client.post("/admin/network", json={
+        "camera": "pump-room",
+        "lab": "12",
+        "connection": "5",
+        "label": "Pump room",
+        "profiles": {"low": "rtsp://192.168.20.44/live"},
+    }, headers=admin)
+
+    assert response.status_code == 400
+    assert relay.assignments("12", "5") == [{"id": "bench", "label": "Workbench"}]
 
 
 @pytest.mark.parametrize("source", [
@@ -197,9 +200,6 @@ def test_lab_manager_rejects_unsafe_or_invalid_direct_camera_urls(service, sourc
 
     response = client.post("/admin/network", json={
         "camera": "pump-room",
-        "lab": "12",
-        "connection": "5",
-        "label": "Pump room",
         "profiles": {"low": source},
     }, headers=admin)
 
@@ -212,9 +212,6 @@ def test_lab_manager_cannot_overwrite_a_configured_gateway_source(service):
 
     response = client.post("/admin/network", json={
         "camera": "bench",
-        "lab": "12",
-        "connection": "5",
-        "label": "Replacement",
         "profiles": {"low": "rtsp://192.168.20.44/live"},
     }, headers=admin)
 
@@ -222,19 +219,14 @@ def test_lab_manager_cannot_overwrite_a_configured_gateway_source(service):
     assert response.json["code"] == "CAMERA_SOURCE_CONFLICT"
 
 
-def test_station_import_is_idempotent_and_updates_only_relay_managed_paths(service):
+def test_station_import_is_idempotent_and_updates_only_relay_managed_paths_without_assignment(service):
     relay, client, admin, _, _ = service
     payload = station_import_payload()
     assert client.post("/admin/import", json=payload, headers=admin).status_code == 201
-    payload["label"] = "Updated label"
-
     response = client.post("/admin/import", json=payload, headers=admin)
 
     assert response.status_code == 201
-    assert relay.assignments("12", "5") == [
-        {"id": "workbench", "label": "Updated label"},
-        {"id": "bench", "label": "Workbench"},
-    ]
+    assert relay.assignments("12", "5") == [{"id": "bench", "label": "Workbench"}]
     assert len(relay.media.configured) == 1
 
 
@@ -253,7 +245,7 @@ def test_station_import_validates_payload_and_protects_existing_static_paths(ser
     assert relay.assignments("12", "5") == [{"id": "bench", "label": "Workbench"}]
 
 
-def test_station_import_rolls_back_paths_when_assignment_capacity_is_full(service):
+def test_station_import_saves_source_even_when_a_laboratory_is_at_assignment_capacity(service):
     relay, client, admin, _, _ = service
     assert client.delete("/admin/labs/12/5/bench", headers=admin).status_code == 204
     relay.media.names = tuple(f"static-{index}" for index in range(6))
@@ -262,9 +254,13 @@ def test_station_import_rolls_back_paths_when_assignment_capacity_is_full(servic
 
     response = client.post("/admin/import", json=station_import_payload(), headers=admin)
 
-    assert response.status_code == 409
-    assert relay.media.configured == {}
-    assert relay.media.deleted == []
+    assert response.status_code == 201
+    assert relay.media.configured == {
+        "cam-workbench-low": station_import_payload()["profiles"]["low"],
+    }
+    assert relay.assignments("12", "5") == [
+        {"id": f"static-{index}", "label": f"Static {index}"} for index in range(6)
+    ]
 
 
 def test_station_import_removes_a_managed_profile_when_station_export_no_longer_has_it(service):
