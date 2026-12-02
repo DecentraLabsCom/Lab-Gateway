@@ -7,6 +7,10 @@ INIT_SSL = ROOT / "openresty" / "init-ssl.sh"
 INIT_LUA = ROOT / "openresty" / "lua" / "init.lua"
 NGINX_CONF = ROOT / "openresty" / "nginx.conf"
 ACCESS_CONF = ROOT / "openresty" / "gateway.conf"
+CAMERA_DOCS = (
+    ROOT / "docs" / "install" / "install-manual-compose.md",
+    ROOT / "docs" / "install" / "instalar-compose-manual.md",
+)
 
 class ComposeProfileSmokeContractTest(unittest.TestCase):
     @classmethod
@@ -30,7 +34,7 @@ class ComposeProfileSmokeContractTest(unittest.TestCase):
         ):
             with self.subTest(profile=profile):
                 self.assertIn(f'"{profile}"', self.smoke)
-                self.assertIn(f"--profile $profile", self.smoke)
+                self.assertIn(f"--profile $composeProfile", self.smoke)
         self.assertIn("config -q", self.smoke)
         self.assertIn('$env:CAMERA_RELAY_CONFIG = "./camera-relay/mediamtx.example.yml"', self.smoke)
         self.assertIn('"cloudflared", "--version"', self.smoke)
@@ -55,6 +59,15 @@ class ComposeProfileSmokeContractTest(unittest.TestCase):
         self.assertIn("JWT_PREVIOUS_PUBLIC_KEY_PATH", self.nginx)
         self.assertIn("JWT_REMOTE_PUBLIC_KEY_PATH", self.init_lua)
         self.assertIn("jwt_public_key_path", self.access)
+
+    def test_manual_camera_config_is_readable_by_the_relay_user(self):
+        for document in CAMERA_DOCS:
+            contents = document.read_text(encoding="utf-8")
+            with self.subTest(document=document.name):
+                self.assertIn('camera_uid="$(sed -n \'s/^HOST_UID=//p\' .env)"', contents)
+                self.assertIn('camera_gid="$(sed -n \'s/^HOST_GID=//p\' .env)"', contents)
+                self.assertIn('sudo chown "${camera_uid}:${camera_gid}" camera-relay/mediamtx.local.yml', contents)
+                self.assertIn('sudo chmod 600 camera-relay/mediamtx.local.yml', contents)
 
 
 if __name__ == "__main__":

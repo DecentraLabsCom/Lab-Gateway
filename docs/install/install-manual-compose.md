@@ -448,6 +448,10 @@ settings to `.env`:
 if [ ! -e camera-relay/mediamtx.local.yml ]; then
   install -m 600 camera-relay/mediamtx.example.yml camera-relay/mediamtx.local.yml
 fi
+camera_uid="$(sed -n 's/^HOST_UID=//p' .env)"
+camera_gid="$(sed -n 's/^HOST_GID=//p' .env)"
+sudo chown "${camera_uid}:${camera_gid}" camera-relay/mediamtx.local.yml
+sudo chmod 600 camera-relay/mediamtx.local.yml
 ```
 
 On Windows PowerShell, create it only when missing and restrict its ACL:

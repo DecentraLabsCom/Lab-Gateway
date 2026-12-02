@@ -34,8 +34,10 @@ camera assignments on each access Gateway.
    and creates the configured MediaMTX file from the example only when it does
    not already exist. It restricts the file to the deployment account. For a
    manual installation, copy `camera-relay/mediamtx.example.yml` to the ignored
-   `camera-relay/mediamtx.local.yml`, restrict its access, and set
-   `CAMERA_RELAY_CONFIG` if you use another path.
+   `camera-relay/mediamtx.local.yml`, set its owner to `HOST_UID:HOST_GID` and
+   its mode to `0600`, and set `CAMERA_RELAY_CONFIG` if you use another path.
+   Compose runs the relay as that non-root identity, so a `root:root` file with
+   mode `0600` makes MediaMTX fail to start.
 2. Add a path `cam-<id>-low` for each IP camera reachable directly from the
    Gateway. Add `cam-<id>-high` when it has a second quality profile. Use
    lowercase letters, digits and hyphens in the ID, and keep direct source
