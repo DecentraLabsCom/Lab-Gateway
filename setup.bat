@@ -16,6 +16,7 @@ set "aas_enabled=0"
 set "aas_support_enabled=0"
 set "fmu_runner_enabled=0"
 set "fmu_runner_profile=fmu-runner"
+set "camera_relay_enabled=0"
 set "compose_profile_list="
 set "external_aas_url="
 set "existing_mysql_root_password="
@@ -495,6 +496,65 @@ if defined domain set "domain=!domain: =!"
 if not defined domain set "domain=localhost"
 if "!domain!"=="" set "domain=localhost"
 
+echo.
+echo Physical Laboratory Cameras
+echo ============================
+echo Camera video uses WebRTC over UDP 8189. Make that port reachable from viewers; setup cannot update external firewalls or NAT.
+set "current_compose_profiles="
+call :ReadEnvValue "%ROOT_ENV_FILE%" "COMPOSE_PROFILES" current_compose_profiles
+set "current_compose_profiles=!current_compose_profiles: =!"
+set "profile_list_probe=,!current_compose_profiles!,"
+set "current_camera_relay_enabled=0"
+set "camera_prompt=y/N"
+echo(!profile_list_probe!| findstr /i /c:",cameras," >nul
+if not errorlevel 1 (
+    set "current_camera_relay_enabled=1"
+    set "camera_prompt=Y/n"
+)
+set "camera_relay_enabled=!current_camera_relay_enabled!"
+set "enable_camera_relay="
+set /p "enable_camera_relay=Enable camera relay for physical laboratories? [!camera_prompt!]: "
+if defined enable_camera_relay set "enable_camera_relay=!enable_camera_relay: =!"
+if /i "!enable_camera_relay!"=="y" set "camera_relay_enabled=1"
+if /i "!enable_camera_relay!"=="yes" set "camera_relay_enabled=1"
+if /i "!enable_camera_relay!"=="true" set "camera_relay_enabled=1"
+if "!enable_camera_relay!"=="1" set "camera_relay_enabled=1"
+if defined enable_camera_relay if /i not "!enable_camera_relay!"=="y" if /i not "!enable_camera_relay!"=="yes" if /i not "!enable_camera_relay!"=="true" if not "!enable_camera_relay!"=="1" set "camera_relay_enabled=0"
+if "!camera_relay_enabled!"=="1" (
+    echo 0.0.0.0 binds UDP 8189 on every host interface; enter one host IPv4 address to restrict it.
+    call :ReadEnvValue "%ROOT_ENV_FILE%" "CAMERA_RELAY_BIND_ADDRESS" camera_bind_default
+    if not defined camera_bind_default set "camera_bind_default=0.0.0.0"
+    set "camera_bind_address=!camera_bind_default!"
+    set /p "camera_bind_address=Camera relay UDP 8189 bind IPv4 [!camera_bind_default!]: "
+    if not defined camera_bind_address set "camera_bind_address=!camera_bind_default!"
+    set "camera_bind_address=!camera_bind_address: =!"
+    if not defined camera_bind_address (
+        echo Camera relay bind IPv4 must not be empty.
+        exit /b 1
+    )
+    call :UpdateEnv "%ROOT_ENV_FILE%" "CAMERA_RELAY_BIND_ADDRESS" "!camera_bind_address!"
+
+    call :ReadEnvValue "%ROOT_ENV_FILE%" "CAMERA_RELAY_PUBLIC_HOSTS" camera_public_hosts_default
+    if not defined camera_public_hosts_default set "camera_public_hosts_default=!domain!"
+    set "camera_public_hosts=!camera_public_hosts_default!"
+    set /p "camera_public_hosts=Camera relay public hostnames/IPs reachable by viewers [!camera_public_hosts_default!]: "
+    if not defined camera_public_hosts set "camera_public_hosts=!camera_public_hosts_default!"
+    set "camera_public_hosts=!camera_public_hosts: =!"
+    if not defined camera_public_hosts (
+        echo At least one viewer-reachable camera relay hostname or IP is required.
+        exit /b 1
+    )
+    call :UpdateEnv "%ROOT_ENV_FILE%" "CAMERA_RELAY_PUBLIC_HOSTS" "!camera_public_hosts!"
+
+    call :ReadEnvValue "%ROOT_ENV_FILE%" "CAMERA_RELAY_CONFIG" camera_relay_config
+    if not defined camera_relay_config set "camera_relay_config=./camera-relay/mediamtx.local.yml"
+    call :UpdateEnv "%ROOT_ENV_FILE%" "CAMERA_RELAY_CONFIG" "!camera_relay_config!"
+    echo    * The example MediaMTX configuration is created if this path does not exist.
+    echo    * If UDP 8189 cannot reach viewers directly, configure a reachable TURN server in the MediaMTX file.
+) else (
+    echo    * Camera relay disabled. No camera Compose profile will be started.
+)
+
 if /i "!domain!"=="localhost" (
     echo Configuring for local development...
     call :UpdateEnv "%ROOT_ENV_FILE%" "SERVER_NAME" "localhost"
@@ -937,6 +997,10 @@ if "!fmu_runner_enabled!"=="1" (
     set "compose_full=!compose_full! --profile !fmu_runner_profile!"
     call :AppendComposeProfile "!fmu_runner_profile!"
 )
+if "!camera_relay_enabled!"=="1" (
+    set "compose_full=!compose_full! --profile cameras"
+    call :AppendComposeProfile "cameras"
+)
 set "compose_up_args=up -d"
 if "!fmu_runner_enabled!"=="0" set "compose_up_args=up -d --scale fmu-runner=0"
 echo.
@@ -967,6 +1031,10 @@ call :SecureEnvFile "%ROOT_ENV_FILE%"
 call :SecureEnvFile "%BLOCKCHAIN_ENV_FILE%"
 call :SecureSecretTree "certs"
 call :SecureSecretTree "blockchain-data"
+if "!camera_relay_enabled!"=="1" (
+    call :EnsureCameraRelayConfig "!camera_relay_config!"
+    if errorlevel 1 exit /b 1
+)
 call :SecureSecretTree "fmu-access-state"
 call :SecureSecretTree "fmu-executor-state"
 call :SecureSecretTree "ops-data"
@@ -1358,6 +1426,45 @@ if exist "%read_file%" (
 :read_done
 if "%~3" NEQ "" set "%~3=%read_result%"
 exit /b
+
+:EnsureCameraRelayConfig
+set "camera_config_path=%~1"
+set "camera_config_path=%camera_config_path:/=\%"
+if not defined camera_config_path (
+    echo CAMERA_RELAY_CONFIG must not be empty when camera support is enabled.
+    exit /b 1
+)
+if not exist "camera-relay\mediamtx.example.yml" (
+    echo Camera relay template is missing: camera-relay\mediamtx.example.yml
+    exit /b 1
+)
+if exist "%camera_config_path%\NUL" (
+    echo Camera relay configuration path is a directory: %camera_config_path%
+    exit /b 1
+)
+if not exist "%camera_config_path%" (
+    for %%F in ("%camera_config_path%") do if not exist "%%~dpF" mkdir "%%~dpF"
+    if errorlevel 1 (
+        echo Unable to create the camera relay configuration directory.
+        exit /b 1
+    )
+    copy /Y "camera-relay\mediamtx.example.yml" "%camera_config_path%" >nul
+    if errorlevel 1 (
+        echo Unable to initialize the camera relay configuration: %camera_config_path%
+        exit /b 1
+    )
+    echo Created camera relay configuration from camera-relay\mediamtx.example.yml.
+)
+if not exist "%camera_config_path%" (
+    echo Camera relay configuration was not created: %camera_config_path%
+    exit /b 1
+)
+icacls "%camera_config_path%" /inheritance:r /grant:r "%USERNAME%:F" *S-1-5-18:F *S-1-5-32-544:F >nul 2>&1
+if errorlevel 1 (
+    echo Unable to restrict ACLs on the camera relay configuration.
+    exit /b 1
+)
+exit /b 0
 
 :SecureEnvFile
 set "secure_env_file=%~1"

@@ -75,6 +75,8 @@ EXPECTED_LOCATION_MATRIX = (
     "/intents/",
     "= /ops/health",
     "= /ops/health/details",
+    "= /ops/api/camera-reservation",
+    "^~ /ops/cameras/",
     "/ops/",
     "= /health",
     "= /health/details",
@@ -89,6 +91,8 @@ EXPECTED_LOCATION_MATRIX = (
     "= /__health_fmu_runner",
     "= /__health_aas",
     "= /guacamole/api/tokens",
+    "= /__guacamole-session-expiry.js",
+    "^~ /guacamole/cameras/",
     "/guacamole/",
     "/aas/",
     "/gateway-provisioner/guacamole/",
@@ -157,12 +161,22 @@ EXPECTED_ADMIN_SESSION_LOCATIONS = (
     "= /admin-login.html",
 )
 EXPECTED_INTENTS_LOCATIONS = ("= /intents", "/intents/")
-EXPECTED_OPS_LOCATIONS = ("= /ops/health", "= /ops/health/details", "/ops/")
+EXPECTED_OPS_LOCATIONS = (
+    "= /ops/health",
+    "= /ops/health/details",
+    "= /ops/api/camera-reservation",
+    "^~ /ops/cameras/",
+    "/ops/",
+)
 EXPECTED_ONBOARDING_LOCATIONS = ("/onboarding/webauthn/",)
 
 EXPECTED_GUACAMOLE_AUTH_LOCATIONS = ("= /guacamole/api/tokens",)
 
-EXPECTED_GUACAMOLE_PROXY_LOCATIONS = ("/guacamole/",)
+EXPECTED_GUACAMOLE_PROXY_LOCATIONS = (
+    "= /__guacamole-session-expiry.js",
+    "^~ /guacamole/cameras/",
+    "/guacamole/",
+)
 
 EXPECTED_PROVISIONER_LOCATIONS = ("/gateway-provisioner/guacamole/",)
 

@@ -86,6 +86,9 @@ REQUIRED_ENV_KEYS = {
     "CLOUDFLARE_TUNNEL_TOKEN",
     "CERTBOT_DOMAINS",
     "CERTBOT_EMAIL",
+    "CAMERA_RELAY_CONFIG",
+    "CAMERA_RELAY_BIND_ADDRESS",
+    "CAMERA_RELAY_PUBLIC_HOSTS",
     "SERVER_NAME",
     "HTTPS_PORT",
     "HTTP_PORT",
@@ -207,6 +210,50 @@ def test_setup_scripts_preserve_feature_and_side_effect_boundaries():
                 assert needle.lower() in text.lower(), f"Missing {name} marker: {needle}"
 
 
+def test_camera_wizard_persists_the_profile_and_prepares_private_relay_config():
+    shell_text = SETUP_SH.read_text(encoding="utf-8")
+    windows_text = SETUP_BAT.read_text(encoding="utf-8")
+
+    for platform, text, markers in (
+        (
+            "shell",
+            shell_text,
+            (
+                'camera_relay_enabled=true',
+                '--profile cameras',
+                '"COMPOSE_PROFILES" "$persisted_compose_profiles"',
+                'CAMERA_RELAY_BIND_ADDRESS',
+                'CAMERA_RELAY_PUBLIC_HOSTS',
+                'camera-relay/mediamtx.example.yml',
+                'chmod 600 "$config_path"',
+                'chown "${owner_uid}:${owner_gid}" "$config_path"',
+                'if [ ! -e "$config_path" ]',
+            ),
+        ),
+        (
+            "windows",
+            windows_text,
+            (
+                'set "camera_relay_enabled=1"',
+                '--profile cameras',
+                'COMPOSE_PROFILES" "!compose_profile_list!"',
+                'CAMERA_RELAY_BIND_ADDRESS',
+                'CAMERA_RELAY_PUBLIC_HOSTS',
+                'camera-relay\\mediamtx.example.yml',
+                'if not exist "%camera_config_path%"',
+                'icacls "%camera_config_path%" /inheritance:r',
+            ),
+        ),
+    ):
+        for marker in markers:
+            assert marker.lower() in text.lower(), f"Missing {platform} camera setup marker: {marker}"
+
+    assert 'camera_relay_enabled=false' in shell_text
+    assert 'set "camera_relay_enabled=0"' in windows_text
+    assert 'update_env_var "$ROOT_ENV_FILE" "CAMERA_RELAY_CONFIG"' in shell_text
+    assert 'call :UpdateEnv "%ROOT_ENV_FILE%" "CAMERA_RELAY_CONFIG"' in windows_text
+
+
 PROMPT_CONTRACT = {
     "overwrite": (
         'read -p "Do you want to overwrite it? (y/N): "',
@@ -248,9 +295,9 @@ PROMPT_CONTRACT = {
         'read -p "LAB_MANAGER_ALLOWED_CIDRS [empty]: "',
         'set /p "lab_manager_allowed_cidrs=LAB_MANAGER_ALLOWED_CIDRS [empty]: "',
     ),
-    "winrm_cidrs": (
-        'read -p "WINRM_MANAGEMENT_CIDRS [',
-        'set /p "winrm_management_cidrs=WINRM_MANAGEMENT_CIDRS [',
+    "station_management_cidrs": (
+        'read -p "STATION_MANAGEMENT_CIDRS [',
+        'set /p "station_management_cidrs=STATION_MANAGEMENT_CIDRS [',
     ),
     "demo_enable": (
         'read -p "Enable anonymous demo binding now? [y/N]: "',
@@ -344,6 +391,18 @@ PROMPT_CONTRACT = {
         'read -p "Enable Cloudflare Tunnel to expose the gateway without opening inbound ports? (y/N): "',
         'set /p "enable_cf=Enable Cloudflare Tunnel to expose the gateway without opening inbound ports? (y/N): "',
     ),
+    "camera_enable": (
+        'read -p "Enable camera relay for physical laboratories? [${camera_prompt}]: "',
+        'set /p "enable_camera_relay=Enable camera relay for physical laboratories? [!camera_prompt!]: "',
+    ),
+    "camera_bind_address": (
+        'read -p "Camera relay UDP 8189 bind IPv4 [${camera_bind_default}]: "',
+        'set /p "camera_bind_address=Camera relay UDP 8189 bind IPv4 [!camera_bind_default!]: "',
+    ),
+    "camera_public_hosts": (
+        'read -p "Camera relay public hostnames/IPs reachable by viewers [${camera_public_hosts_default}]: "',
+        'set /p "camera_public_hosts=Camera relay public hostnames/IPs reachable by viewers [!camera_public_hosts_default!]: "',
+    ),
     "cloudflare_token": (
         'read -p "Cloudflare Tunnel token (leave empty to use a Quick Tunnel): "',
         'set /p "cf_token=Cloudflare Tunnel token (leave empty to use a Quick Tunnel): "',
@@ -379,7 +438,7 @@ def test_setup_scripts_keep_the_prompt_and_default_contract():
     shell_text = SETUP_SH.read_text(encoding="utf-8")
     windows_text = SETUP_BAT.read_text(encoding="utf-8")
 
-    assert len(PROMPT_CONTRACT) == 41
+    assert len(PROMPT_CONTRACT) == 44
     for prompt_name, (shell_marker, windows_marker) in PROMPT_CONTRACT.items():
         assert shell_marker in shell_text, f"Missing shell prompt contract: {prompt_name}"
         assert windows_marker in windows_text, f"Missing Windows prompt contract: {prompt_name}"

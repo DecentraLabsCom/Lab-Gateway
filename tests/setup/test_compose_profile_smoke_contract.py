@@ -20,6 +20,7 @@ class ComposeProfileSmokeContractTest(unittest.TestCase):
     def test_profile_smoke_is_reproducible_and_does_not_open_tunnels(self):
         self.assertTrue(SMOKE_SCRIPT.is_file())
         for profile in (
+            "cameras",
             "fmu-runner",
             "fmu-local-dev",
             "aas",
@@ -31,6 +32,7 @@ class ComposeProfileSmokeContractTest(unittest.TestCase):
                 self.assertIn(f'"{profile}"', self.smoke)
                 self.assertIn(f"--profile $profile", self.smoke)
         self.assertIn("config -q", self.smoke)
+        self.assertIn('$env:CAMERA_RELAY_CONFIG = "./camera-relay/mediamtx.example.yml"', self.smoke)
         self.assertIn('"cloudflared", "--version"', self.smoke)
         self.assertIn("certbot-init", self.smoke)
         self.assertIn("finally", self.smoke)

@@ -361,16 +361,16 @@ class SetupEnvContractTest(unittest.TestCase):
             with self.subTest(script="setup.bat", snippet=snippet):
                 self.assertIn(snippet, self.setup_bat)
 
-    def test_setup_prompts_for_winrm_management_cidrs(self):
+    def test_setup_prompts_for_station_management_cidrs(self):
         expected_shell = [
-            'read -p "WINRM_MANAGEMENT_CIDRS',
-            'update_env_var "$ROOT_ENV_FILE" "WINRM_MANAGEMENT_CIDRS"',
-            "private management network",
+            'read -p "STATION_MANAGEMENT_CIDRS',
+            'update_env_var "$ROOT_ENV_FILE" "STATION_MANAGEMENT_CIDRS"',
+            "destination CIDRs",
         ]
         expected_bat = [
-            'set /p "winrm_management_cidrs=WINRM_MANAGEMENT_CIDRS',
-            'call :UpdateEnv "%ROOT_ENV_FILE%" "WINRM_MANAGEMENT_CIDRS"',
-            "private management network",
+            'set /p "station_management_cidrs=STATION_MANAGEMENT_CIDRS',
+            'call :UpdateEnv "%ROOT_ENV_FILE%" "STATION_MANAGEMENT_CIDRS"',
+            "destination CIDRs",
         ]
         for snippet in expected_shell:
             with self.subTest(script="setup.sh", snippet=snippet):
@@ -382,13 +382,13 @@ class SetupEnvContractTest(unittest.TestCase):
     def test_manual_install_documents_winrm_management_cidrs_policy(self):
         expected_by_document = {
             "install-manual-compose.md": [
-                "WINRM_MANAGEMENT_CIDRS",
-                "inferred from Guacamole",
+                "STATION_MANAGEMENT_CIDRS",
+                "route only shows how to reach an address",
                 "/32",
             ],
             "instalar-compose-manual.md": [
-                "WINRM_MANAGEMENT_CIDRS",
-                "no se deduce de Guacamole",
+                "STATION_MANAGEMENT_CIDRS",
+                "ruta indica",
                 "/32",
             ],
         }

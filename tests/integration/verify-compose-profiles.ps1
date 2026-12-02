@@ -16,6 +16,7 @@ $ComposeFile = Join-Path $RootDir "docker-compose.yml"
 $RootEnvFile = Join-Path $RootDir ".env"
 $BackendEnvFile = Join-Path $RootDir "blockchain-services/.env"
 $Profiles = @(
+    "cameras",
     "fmu-runner",
     "fmu-local-dev",
     "aas",
@@ -33,8 +34,10 @@ if (-not (Test-Path -LiteralPath $BackendEnvFile)) {
 
 $PreviousBackendEnv = $env:BLOCKCHAIN_SERVICES_ENV_FILE
 $PreviousComposeProfiles = $env:COMPOSE_PROFILES
+$PreviousCameraRelayConfig = $env:CAMERA_RELAY_CONFIG
 $env:BLOCKCHAIN_SERVICES_ENV_FILE = $BackendEnvFile
 $env:COMPOSE_PROFILES = ""
+$env:CAMERA_RELAY_CONFIG = "./camera-relay/mediamtx.example.yml"
 
 function Invoke-Compose {
     param([Parameter(Mandatory = $true)][string[]]$Arguments)
@@ -84,11 +87,11 @@ try {
     Write-Host "Validating the base Compose configuration..."
     Invoke-Compose @("config", "-q")
 
-    foreach ($profile in $Profiles) {
-        Write-Host "Validating Compose profile: $profile"
+    foreach ($composeProfile in $Profiles) {
+        Write-Host "Validating Compose profile: $composeProfile"
         # Keep this explicit form visible in logs and suitable for copy/paste.
-        Write-Host "docker compose --profile $profile config -q"
-        Invoke-Compose @("--profile", $profile, "config", "-q")
+        Write-Host "docker compose --profile $composeProfile config -q"
+        Invoke-Compose @("--profile", $composeProfile, "config", "-q")
     }
 
     if (-not $SkipTooling) {
@@ -125,4 +128,5 @@ finally {
     # root stack may be shared with a developer session or another gate.
     $env:BLOCKCHAIN_SERVICES_ENV_FILE = $PreviousBackendEnv
     $env:COMPOSE_PROFILES = $PreviousComposeProfiles
+    $env:CAMERA_RELAY_CONFIG = $PreviousCameraRelayConfig
 }

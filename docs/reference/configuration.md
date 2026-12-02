@@ -10,7 +10,7 @@ or commit either `.env` file.
 
 | File | Owns | Do not place here |
 | --- | --- | --- |
-| `.env` | Gateway origin, edge ports, Compose services, MySQL credentials, operator tokens, Lite trust settings, FMU, Ops Worker, AAS, and CORS at the edge. | Contract RPC/wallet configuration owned by the `blockchain-services` backend. |
+| `.env` | Gateway origin, edge ports, Compose services, MySQL credentials, operator tokens, Lite trust settings, camera relay network/configuration, FMU, Ops Worker, AAS, and CORS at the edge. | Contract RPC/wallet configuration owned by the `blockchain-services` backend. |
 | `blockchain-services/.env` | Smart-contract/RPC settings, backend wallet behavior, provider features, and backend CORS/security configuration. | Gateway-only OpenResty and Compose orchestration values. |
 | `ops-worker/hosts.json` or configured host catalog | Non-secret Station addresses, telemetry settings, and a `credential_ref`. | Lab ownership/mappings, WinRM or SSH private credentials, or tokens. |
 | `camera-relay/mediamtx.local.yml` | Optional camera sources, private RTSP credentials and WebRTC configuration. | Camera assignments, which are managed in Lab Manager. |
@@ -24,7 +24,7 @@ backup policy.
 flowchart LR
     Env[.env] --> Edge[OpenResty and Compose]
     Env --> Ops[Ops Worker]
-    Env --> Optional[FMU / AAS profiles]
+    Env --> Optional[Camera / FMU / AAS profiles]
     BackendEnv[blockchain-services/.env] --> Backend[blockchain-services backend]
     Hosts[Host catalog + credential references] --> Ops
     Edge --> Backend
@@ -304,7 +304,7 @@ failure.
 | `aas` | Bundled BaSyx and MongoDB | Set non-default BaSyx Mongo secrets. Omit it when using a valid configured external AAS. |
 | `certbot` | ACME certificate services | Set `CERTBOT_DOMAINS`, `CERTBOT_EMAIL`, and optionally `CERTBOT_STAGING`. The first domain must match `SERVER_NAME`; HTTP-01 requires public port 80. The deploy hook promotes the managed lineage to `certs/fullchain.pem` and `certs/privkey.pem`, and OpenResty reloads the validated pair automatically. |
 | `cloudflare` / `cloudflare-token` | Cloudflare Tunnel | Choose the profile described by the setup script; do not expose internal services through the tunnel. |
-| `cameras` | Physical laboratory video | Local relay for Full and Lite. See [Physical laboratory cameras](../workflows/physical-lab-cameras.md) for private sources, ICE and Lab Manager setup. |
+| `cameras` | Physical laboratory video | Setup can create the private `CAMERA_RELAY_CONFIG`, set `CAMERA_RELAY_BIND_ADDRESS` and `CAMERA_RELAY_PUBLIC_HOSTS`, and persist the profile. UDP 8189 must be reachable by viewers; use TURN when direct UDP is unavailable. See [Physical laboratory cameras](../workflows/physical-lab-cameras.md) for private sources, ICE and Lab Manager setup. |
 
 The two FMU profiles use the same internal `fmu-runner` alias. Never run them
 together. To test FMU AAS synchronization locally, run `fmu-local-dev` and

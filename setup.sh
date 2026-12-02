@@ -23,6 +23,7 @@ aas_bundled=false
 aas_support_enabled=false
 fmu_runner_enabled=false
 fmu_runner_profile="fmu-runner"
+camera_relay_enabled=false
 setup_python_cmd=""
 existing_mysql_root_password=""
 existing_guacamole_mysql_password=""
@@ -216,6 +217,51 @@ get_env_default() {
         value="${value%$'\r'}"
     fi
     echo "$value"
+}
+
+prepare_camera_relay_config() {
+    local config_path="$1"
+    local owner_uid="$2"
+    local owner_gid="$3"
+    local source_path="camera-relay/mediamtx.example.yml"
+    local config_dir
+
+    if [ -z "$config_path" ]; then
+        echo "CAMERA_RELAY_CONFIG must not be empty when camera support is enabled." >&2
+        return 1
+    fi
+    if [ ! -f "$source_path" ]; then
+        echo "Camera relay template is missing: $source_path" >&2
+        return 1
+    fi
+
+    config_dir="$(dirname "$config_path")"
+    if ! mkdir -p "$config_dir"; then
+        echo "Unable to create the camera relay configuration directory: $config_dir" >&2
+        return 1
+    fi
+    if [ -e "$config_path" ] && [ ! -f "$config_path" ]; then
+        echo "Camera relay configuration path is not a regular file: $config_path" >&2
+        return 1
+    fi
+    if [ ! -e "$config_path" ]; then
+        if ! install -m 600 "$source_path" "$config_path"; then
+            echo "Unable to initialize the camera relay configuration: $config_path" >&2
+            return 1
+        fi
+        echo "Created camera relay configuration from $source_path."
+    fi
+
+    if [[ "$(id -u)" != "$owner_uid" || "$(id -g)" != "$owner_gid" ]]; then
+        if ! chown "${owner_uid}:${owner_gid}" "$config_path"; then
+            echo "Unable to assign the camera relay configuration to ${owner_uid}:${owner_gid}." >&2
+            return 1
+        fi
+    fi
+    if ! chmod 600 "$config_path"; then
+        echo "Unable to restrict camera relay configuration permissions: $config_path" >&2
+        return 1
+    fi
 }
 
 is_placeholder_secret() {
@@ -1395,6 +1441,64 @@ if [ "$enable_cf" = "y" ] || [ "$enable_cf" = "yes" ]; then
     fi
 fi
 
+echo
+echo "Physical Laboratory Cameras"
+echo "============================"
+echo "Camera video uses WebRTC over UDP 8189. Make that port reachable from viewers; setup cannot update external firewalls or NAT."
+current_compose_profiles="$(get_env_default "COMPOSE_PROFILES" "$ROOT_ENV_FILE" | tr -d '[:space:]')"
+case ",${current_compose_profiles}," in
+    *,cameras,*)
+        current_camera_relay_enabled=true
+        camera_prompt="Y/n"
+        ;;
+    *)
+        current_camera_relay_enabled=false
+        camera_prompt="y/N"
+        ;;
+esac
+read -p "Enable camera relay for physical laboratories? [${camera_prompt}]: " enable_camera_relay
+enable_camera_relay=$(echo "$enable_camera_relay" | tr -d ' ' | tr '[:upper:]' '[:lower:]')
+if [ -z "$enable_camera_relay" ]; then
+    camera_relay_enabled="$current_camera_relay_enabled"
+elif [ "$enable_camera_relay" = "y" ] || [ "$enable_camera_relay" = "yes" ] || [ "$enable_camera_relay" = "true" ] || [ "$enable_camera_relay" = "1" ]; then
+    camera_relay_enabled=true
+else
+    camera_relay_enabled=false
+fi
+
+if [ "$camera_relay_enabled" = true ]; then
+    camera_bind_default="$(get_env_default "CAMERA_RELAY_BIND_ADDRESS" "$ROOT_ENV_FILE")"
+    camera_bind_default="${camera_bind_default:-0.0.0.0}"
+    echo "0.0.0.0 binds UDP 8189 on every host interface; enter one host IPv4 address to restrict it."
+    read -p "Camera relay UDP 8189 bind IPv4 [${camera_bind_default}]: " camera_bind_address
+    camera_bind_address="${camera_bind_address:-$camera_bind_default}"
+    camera_bind_address=$(echo "$camera_bind_address" | tr -d '[:space:]')
+    if [ -z "$camera_bind_address" ]; then
+        echo "Camera relay bind IPv4 must not be empty." >&2
+        exit 1
+    fi
+    update_env_var "$ROOT_ENV_FILE" "CAMERA_RELAY_BIND_ADDRESS" "$camera_bind_address"
+
+    camera_public_hosts_default="$(get_env_default "CAMERA_RELAY_PUBLIC_HOSTS" "$ROOT_ENV_FILE")"
+    camera_public_hosts_default="${camera_public_hosts_default:-$domain}"
+    read -p "Camera relay public hostnames/IPs reachable by viewers [${camera_public_hosts_default}]: " camera_public_hosts
+    camera_public_hosts="${camera_public_hosts:-$camera_public_hosts_default}"
+    camera_public_hosts=$(echo "$camera_public_hosts" | tr -d '[:space:]')
+    if [ -z "$camera_public_hosts" ]; then
+        echo "At least one viewer-reachable camera relay hostname or IP is required." >&2
+        exit 1
+    fi
+    update_env_var "$ROOT_ENV_FILE" "CAMERA_RELAY_PUBLIC_HOSTS" "$camera_public_hosts"
+
+    camera_relay_config="$(get_env_default "CAMERA_RELAY_CONFIG" "$ROOT_ENV_FILE")"
+    camera_relay_config="${camera_relay_config:-./camera-relay/mediamtx.local.yml}"
+    update_env_var "$ROOT_ENV_FILE" "CAMERA_RELAY_CONFIG" "$camera_relay_config"
+    echo "   * The example MediaMTX configuration is created if this path does not exist."
+    echo "   * If UDP 8189 cannot reach viewers directly, configure a reachable TURN server in the MediaMTX file."
+else
+    echo "   * Camera relay disabled. No camera Compose profile will be started."
+fi
+
 configured_https_port="$(get_env_default "HTTPS_PORT" "$ROOT_ENV_FILE")"
 gateway_public_origin="https://${domain}"
 if [ "${configured_https_port:-443}" != "443" ]; then
@@ -1446,6 +1550,12 @@ if [ -n "$host_uid" ] && [ -n "$host_gid" ]; then
 else
     echo "Unable to detect the deployment user's UID/GID; cannot prepare bind mounts." >&2
     exit 1
+fi
+
+if [ "$camera_relay_enabled" = true ]; then
+    if ! prepare_camera_relay_config "$camera_relay_config" "$host_uid" "$host_gid"; then
+        exit 1
+    fi
 fi
 
 # Repair modes after all generated values have been written.  This is also
@@ -1630,6 +1740,14 @@ if [ "$fmu_runner_enabled" = "true" ]; then
         compose_profiles="$compose_profiles --profile $fmu_runner_profile"
     else
         compose_profiles="--profile $fmu_runner_profile"
+    fi
+fi
+
+if [ "$camera_relay_enabled" = true ]; then
+    if [ -n "$compose_profiles" ]; then
+        compose_profiles="$compose_profiles --profile cameras"
+    else
+        compose_profiles="--profile cameras"
     fi
 fi
 

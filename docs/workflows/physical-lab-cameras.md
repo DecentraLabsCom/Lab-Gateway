@@ -28,11 +28,14 @@ camera assignments on each access Gateway.
 
 ## Configure the relay
 
-1. Copy `camera-relay/mediamtx.example.yml` to the ignored file
-   `camera-relay/mediamtx.local.yml`. Restrict access to the account that
-   runs the Gateway. On Linux, match `HOST_UID` and `HOST_GID` and use
-   owner-only file permissions. An alternate file can be selected with
-   `CAMERA_RELAY_CONFIG`.
+1. The interactive `setup.sh` / `setup.bat` asks whether to enable camera
+   support. If enabled, it adds the `cameras` profile to `COMPOSE_PROFILES`,
+   asks for the relay's UDP bind address and viewer-reachable public hostnames,
+   and creates the configured MediaMTX file from the example only when it does
+   not already exist. It restricts the file to the deployment account. For a
+   manual installation, copy `camera-relay/mediamtx.example.yml` to the ignored
+   `camera-relay/mediamtx.local.yml`, restrict its access, and set
+   `CAMERA_RELAY_CONFIG` if you use another path.
 2. Add a path `cam-<id>-low` for each IP camera reachable directly from the
    Gateway. Add `cam-<id>-high` when it has a second quality profile. Use
    lowercase letters, digits and hyphens in the ID, and keep direct source
@@ -43,15 +46,19 @@ camera assignments on each access Gateway.
    640 × 360 at 8–12 fps and 250–400 kbit/s for `low`, and 1280 × 720 at
    15–20 fps and 800–1500 kbit/s for `high`. Measure at the site and adjust
    for the detail needed to read the instrument.
-4. Set `CAMERA_RELAY_BIND_ADDRESS` to the interface that accepts UDP 8189
-   and `CAMERA_RELAY_PUBLIC_HOSTS` to the comma-separated hostnames or IPs
-   that viewers can reach. Forward UDP 8189 through the site's firewall or
-   NAT if required. With an HTTPS-only reverse proxy or restricted client
+4. Set `CAMERA_RELAY_BIND_ADDRESS` to a host IPv4 address that accepts UDP
+   8189 (`0.0.0.0` binds all host interfaces) and `CAMERA_RELAY_PUBLIC_HOSTS`
+   to comma-separated hostnames or IPs viewers can reach for UDP media. The
+   setup wizard prompts for both values. Forward UDP 8189 through the site's
+   firewall or NAT if required; the wizard cannot change those external rules.
+   With an HTTPS-only reverse proxy, Cloudflare Tunnel, or restricted client
    networks, configure reachable TURN in `webrtcICEServers2`, using short-lived
    credentials such as MediaMTX's `AUTH_SECRET` mode. Keep MediaMTX's HTTP
    control API and WHEP listener bound to loopback inside the container.
-5. From the Gateway directory, enable the profile and rebuild the Gateway
-   to install the signaling routes.
+5. For a manual installation, enable the profile and rebuild the Gateway to
+   install the signaling routes. The setup scripts do this when camera support
+   is enabled and save the profile for future plain `docker compose up -d`
+   runs.
 
    ```sh
    docker compose --profile cameras up -d --build openresty ops-worker camera-relay

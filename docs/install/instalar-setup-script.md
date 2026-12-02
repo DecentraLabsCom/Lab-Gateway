@@ -128,6 +128,11 @@ El script te guía automáticamente por los siguientes pasos:
    overlay exclusivo de Linux. Después configura FMU y, únicamente en Full,
    AAS integrado, externo o deshabilitado. Déjala vacía solo si todavía no se
    van a configurar hosts de Ops.
+   También pregunta si se activa el soporte de cámaras. Si se activa, crea el
+   archivo privado de MediaMTX solo si no existe, configura la dirección de
+   enlace UDP y los hosts accesibles por los clientes, y guarda el perfil
+   `cameras` para que futuras ejecuciones de `docker compose up -d` incluyan el
+   relay. Permite o reenvía UDP 8189 en el firewall del host/red por separado.
 6. **Ofrece Cloudflare Tunnel** y arranca los servicios de Compose elegidos.
 
 El script es interactivo deliberadamente. Para un cambio repetible y no
@@ -146,7 +151,8 @@ docker compose ps
 ```
 
 Los contenedores principales deben mostrar `Up`; perfiles opcionales como
-`fmu-runner`, `aas`, `certbot` o Cloudflare pueden no estar activos. Comprueba
+`cameras`, `fmu-runner`, `aas`, `certbot` o Cloudflare pueden no estar activos.
+Si activaste cámaras, comprueba que `camera-relay` está en ejecución. Comprueba
 el endpoint de salud del gateway:
 
 ```bash

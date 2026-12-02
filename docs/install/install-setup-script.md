@@ -125,7 +125,12 @@ The script guides you through the following steps automatically:
    On Windows,
    `setup.bat` leaves this Linux-only overlay disabled. The script then
    configures FMU access and, for Full Gateways, bundled, external, or disabled
-   AAS support. Leave the CIDR empty only when no Ops hosts are configured yet.
+   AAS support. It also asks whether to enable camera support. If enabled, it
+   creates the private MediaMTX config only when absent, configures the UDP
+   bind address and viewer-reachable hostnames, and saves the `cameras` profile
+   so future plain `docker compose up -d` commands include the relay. Allow or
+   forward UDP 8189 through the host/network firewall separately. Leave the
+   CIDR empty only when no Ops hosts are configured yet.
 6. **Offers a Cloudflare Tunnel** and starts the selected Compose services.
 
 The script is interactive by design. For a repeatable non-interactive change,
@@ -143,8 +148,9 @@ including after an older checkout is carried forward.
 docker compose ps
 ```
 
-Core containers should show `Up`; optional profiles such as `fmu-runner`,
-`aas`, `certbot` or Cloudflare may be intentionally absent. Check the gateway
+Core containers should show `Up`; optional profiles such as `cameras`,
+`fmu-runner`, `aas`, `certbot` or Cloudflare may be intentionally absent. If
+camera support was enabled, verify `camera-relay` is running. Check the gateway
 health endpoint:
 
 ```bash

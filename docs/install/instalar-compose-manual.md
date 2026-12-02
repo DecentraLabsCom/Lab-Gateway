@@ -454,6 +454,36 @@ COMPOSE_PROFILES=fmu-local-dev,aas
 docker compose --profile fmu-local-dev --profile aas up -d --build openresty fmu-runner-local
 ```
 
+Para vídeo de cámaras de laboratorios físicos, inicializa el archivo privado
+de MediaMTX solo si todavía no existe y añade el perfil de cámaras y la red de
+vídeo accesible por los clientes a `.env`:
+
+```bash
+if [ ! -e camera-relay/mediamtx.local.yml ]; then
+  install -m 600 camera-relay/mediamtx.example.yml camera-relay/mediamtx.local.yml
+fi
+```
+
+```env
+COMPOSE_PROFILES=cameras
+CAMERA_RELAY_CONFIG=./camera-relay/mediamtx.local.yml
+CAMERA_RELAY_BIND_ADDRESS=0.0.0.0
+CAMERA_RELAY_PUBLIC_HOSTS=lab.tu-institucion.edu
+```
+
+Si activas otros perfiles, inclúyelos también en el valor separado por comas
+de `COMPOSE_PROFILES`. Arranca las rutas de cámara y el relay con:
+
+```bash
+docker compose --profile cameras up -d --build openresty ops-worker camera-relay
+```
+
+Permite o reenvía UDP 8189 en el firewall del host y de la sede. Si la red no
+permite el transporte UDP directo, configura un servidor TURN accesible. El
+script de instalación puede preparar estos ajustes de forma interactiva.
+Consulta [Cámaras de laboratorios físicos](../workflows/physical-lab-cameras.md)
+para importar cámaras de Lab Station y configurar fuentes IP directas.
+
 El runner local necesita `secrets/session_observer_signing_secret`, generado
 a partir de `SESSION_OBSERVER_SIGNING_SECRET`, para canjear tickets FMU y
 registrar sesiones aceptadas. El Executor y el runner comparten el token FMU

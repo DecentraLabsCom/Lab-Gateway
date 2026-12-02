@@ -440,6 +440,45 @@ FMU_STATION_INTERNAL_TOKEN=<station-internal-token>
 docker compose --profile fmu-runner up -d --build
 ```
 
+For physical-laboratory camera video, initialize the private MediaMTX file if
+it does not already exist, then add the camera profile and viewer network
+settings to `.env`:
+
+```bash
+if [ ! -e camera-relay/mediamtx.local.yml ]; then
+  install -m 600 camera-relay/mediamtx.example.yml camera-relay/mediamtx.local.yml
+fi
+```
+
+On Windows PowerShell, create it only when missing and restrict its ACL:
+
+```powershell
+if (-not (Test-Path -LiteralPath .\camera-relay\mediamtx.local.yml)) {
+  Copy-Item -LiteralPath .\camera-relay\mediamtx.example.yml -Destination .\camera-relay\mediamtx.local.yml
+}
+icacls .\camera-relay\mediamtx.local.yml /inheritance:r /grant:r "$($env:USERNAME):F" '*S-1-5-18:F' '*S-1-5-32-544:F'
+```
+
+```env
+COMPOSE_PROFILES=cameras
+CAMERA_RELAY_CONFIG=./camera-relay/mediamtx.local.yml
+CAMERA_RELAY_BIND_ADDRESS=0.0.0.0
+CAMERA_RELAY_PUBLIC_HOSTS=lab.your-institution.edu
+```
+
+If other optional profiles are enabled, include them in the comma-separated
+`COMPOSE_PROFILES` value too. Start the camera routes and relay with:
+
+```bash
+docker compose --profile cameras up -d --build openresty ops-worker camera-relay
+```
+
+Allow or forward UDP 8189 through the host and site firewall. For networks that
+cannot carry direct UDP media, configure a reachable TURN server. The setup
+script can prepare these settings interactively. See [Physical laboratory
+cameras](../workflows/physical-lab-cameras.md) for Station imports and direct
+IP-camera sources.
+
 For development-only FMU execution, use `fmu-local-dev` instead; never start
 both FMU profiles. The profile pulls the shared FMU Executor image configured
 by `FMU_EXECUTOR_IMAGE` (default the digest-pinned reference in
