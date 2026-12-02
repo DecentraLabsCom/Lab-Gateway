@@ -1,6 +1,6 @@
-# Pin the upstream OpenResty image version for reproducibility and security.
-# Check https://hub.docker.com/r/openresty/openresty/tags for supported tags.
-FROM openresty/openresty:1.31.9.1-0-alpine-fat
+# Pin to specific version for reproducibility and security
+# Check https://hub.docker.com/r/openresty/openresty/tags for updates
+FROM openresty/openresty:1.31.9.1-1-alpine-fat
 
 # Use the default system tree
 ENV TREE=/usr/local

@@ -23,9 +23,9 @@ paramiko==5.0.0
 requests==2.34.2
 requests_ntlm==1.3.0
 urllib3==2.8.0
-charset_normalizer==3.5.2
+charset_normalizer==3.5.3
 idna==3.20
-certifi==2026.10.23
+certifi==2026.11.20
 xmltodict==1.0.4
 ntlm-auth==1.5.0
 cryptography==50.0.2
@@ -48,4 +48,4 @@ greenlet==3.5.6
 PyMySQL==1.2.4
 
 # APC PowerNet SNMP driver
-pysnmp==7.1.33
+pysnmp==7.1.34
