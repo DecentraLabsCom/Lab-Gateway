@@ -47,6 +47,7 @@ function fields() {
     previewDetails: element(),
     fingerprintConfirmed: element(),
     previewButton: element(),
+    fetchButton: element(),
     saveButton: element(),
     verifyButton: element(),
     deleteButton: element(),
@@ -119,4 +120,35 @@ test('does not verify or delete trust without an active configured host', async 
   await controller.delete();
 
   assert.deepEqual(events, []);
+});
+
+test('retrieves a Station certificate and keeps fingerprint confirmation before save', async () => {
+  const module = loadModule();
+  const modalFields = fields();
+  const events = [];
+  const preview = { status: 'ready', valid: true, fingerprintSha256: 'C'.repeat(64), source: 'station' };
+  const controller = module.createController({
+    fields: modalFields,
+    hostMetadata: { 'station-1': { address: '10.0.0.7', managementTransport: 'winrm' } },
+    trustController: {
+      load: async () => true,
+      previewFromStation: async host => { events.push(['fetch', host]); return preview; },
+      saveFromStation: async (host, value) => { events.push(['save-station', host, value]); return true; },
+    },
+    showToast: (...args) => events.push(args),
+    documentImpl: { createElement: () => element() },
+  });
+
+  await controller.open('station-1');
+  assert.equal(await controller.fetchFromStation(), true);
+  controller.renderPreview(preview);
+  assert.equal(modalFields.certificateName.textContent, 'Retrieved from Station');
+  assert.equal(modalFields.saveButton.disabled, true);
+
+  modalFields.fingerprintConfirmed.checked = true;
+  controller.updateSaveState();
+  await controller.save();
+
+  assert.deepEqual(events[0], ['fetch', 'station-1']);
+  assert.deepEqual(events[1], ['save-station', 'station-1', preview]);
 });

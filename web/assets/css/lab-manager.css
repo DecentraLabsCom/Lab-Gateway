@@ -870,6 +870,18 @@ body {
     border-radius: 10px;
 }
 
+.camera-station-import-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.camera-station-import-controls input {
+    min-width: 150px;
+    max-width: 220px;
+}
+
 .mini-table {
     width: 100%;
     border-collapse: collapse;

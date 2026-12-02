@@ -122,3 +122,70 @@ def test_winrm_trust_preview_route_contract_hides_unexpected_errors(client, monk
         "requestId": "trust-preview-4",
     }
     assert "secret upload details" not in response.get_data(as_text=True)
+
+
+def test_winrm_trust_station_preview_route_fetches_and_validates_peer_certificate(client, monkeypatch):
+    host = _install_host(monkeypatch)
+    certificate = object()
+    calls = []
+    raw = b"peer-certificate-der"
+    monkeypatch.setattr(worker, "_fetch_winrm_peer_certificate", lambda value: calls.append(("fetch", value)) or raw, raising=False)
+    monkeypatch.setattr(worker, "_parse_winrm_certificate_bytes", lambda value: calls.append(("parse", value)) or certificate)
+    monkeypatch.setattr(
+        worker,
+        "_winrm_certificate_response_metadata",
+        lambda value, host_arg, input_format: calls.append(("metadata", value, host_arg, input_format))
+        or {"fingerprintSha256": "C" * 64, "format": input_format},
+    )
+    monkeypatch.setattr(
+        worker,
+        "_validate_winrm_certificate",
+        lambda value, host_arg: calls.append(("validate", value, host_arg)),
+    )
+
+    response = client.post("/api/hosts/lab-ws-01/winrm-trust/station-preview")
+
+    assert response.status_code == 200
+    assert response.json["preview"] == {
+        "fingerprintSha256": "C" * 64,
+        "format": "DER",
+        "valid": True,
+    }
+    assert response.json["host"] == host["name"]
+    assert calls == [
+        ("fetch", host),
+        ("parse", raw),
+        ("metadata", certificate, host, "DER"),
+        ("validate", certificate, host),
+    ]
+    assert raw.decode() not in response.get_data(as_text=True)
+
+
+def test_winrm_trust_station_preview_route_rejects_unknown_host(client, monkeypatch):
+    monkeypatch.setattr(worker, "HOSTS", worker.HostRegistry({"hosts": []}))
+    fetch = Mock()
+    monkeypatch.setattr(worker, "_fetch_winrm_peer_certificate", fetch, raising=False)
+
+    response = client.post("/api/hosts/missing/winrm-trust/station-preview")
+
+    assert response.status_code == 404
+    fetch.assert_not_called()
+
+
+def test_winrm_trust_station_preview_route_hides_unreachable_station_details(client, monkeypatch):
+    _install_host(monkeypatch)
+    monkeypatch.setattr(
+        worker,
+        "_fetch_winrm_peer_certificate",
+        Mock(side_effect=worker.WinRMTrustError(
+            "WINRM_CERTIFICATE_FETCH_FAILED",
+            "internal socket details",
+        )),
+        raising=False,
+    )
+
+    response = client.post("/api/hosts/lab-ws-01/winrm-trust/station-preview")
+
+    assert response.status_code == 503
+    assert response.json["code"] == "WINRM_CERTIFICATE_FETCH_FAILED"
+    assert "internal socket details" not in response.get_data(as_text=True)

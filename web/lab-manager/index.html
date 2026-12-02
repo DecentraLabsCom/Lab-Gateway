@@ -37,6 +37,10 @@
                     data-lm-tab="energy" aria-controls="lm-panel-energy" aria-selected="false" tabindex="-1">
                     <i class="fas fa-bolt" aria-hidden="true"></i> Energy
                 </button>
+                <button class="lm-tab" id="lm-tab-cameras" role="tab" type="button"
+                    data-lm-tab="cameras" aria-controls="lm-panel-cameras" aria-selected="false" tabindex="-1">
+                    <i class="fas fa-video" aria-hidden="true"></i> Cameras
+                </button>
                 <button class="lm-tab" id="lm-tab-income" role="tab" type="button"
                     data-lm-tab="income" data-lite-only="true" aria-controls="lm-panel-income"
                     aria-selected="false" aria-disabled="true" tabindex="-1" hidden disabled>
@@ -58,6 +62,7 @@
             <div id="lm-panel-laboratories" class="lm-tab-panel" role="tabpanel" aria-labelledby="lm-tab-laboratories" hidden></div>
             <div id="lm-panel-operations" class="lm-tab-panel" role="tabpanel" aria-labelledby="lm-tab-operations" hidden></div>
             <div id="lm-panel-energy" class="lm-tab-panel" role="tabpanel" aria-labelledby="lm-tab-energy" hidden></div>
+            <div id="lm-panel-cameras" class="lm-tab-panel" role="tabpanel" aria-labelledby="lm-tab-cameras" hidden></div>
             <div id="lm-panel-income" class="lm-tab-panel" role="tabpanel" aria-labelledby="lm-tab-income" hidden></div>
             <div id="lm-panel-digital-twins" class="lm-tab-panel" role="tabpanel" aria-labelledby="lm-tab-digital-twins" hidden></div>
             <div id="lm-panel-notifications" class="lm-tab-panel" role="tabpanel" aria-labelledby="lm-tab-notifications" hidden></div>
@@ -913,6 +918,49 @@
                 </div>
             </section>
 
+            <section class="grid single-column" data-lm-tab-section="cameras" data-lm-order="10">
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Camera assignments</h2>
+                        <button class="ghost-btn" id="lmCameraRefresh" type="button">Refresh</button>
+                    </div>
+                    <div class="card-body">
+                        <label class="field">
+                            <span>Physical laboratory</span>
+                            <select id="lmCameraLab" disabled></select>
+                        </label>
+                        <p id="lmCameraStatus" role="status" aria-live="polite"></p>
+                        <div class="mt-3" id="lmCameraStationSection" hidden>
+                            <h3>Lab Station cameras</h3>
+                            <p id="lmCameraStationStatus" class="hint" role="status" aria-live="polite"></p>
+                            <div class="table-wrap" id="lmCameraStationSources" hidden>
+                                <table>
+                                    <thead><tr><th>Camera</th><th>Profiles</th><th>Action</th></tr></thead>
+                                    <tbody id="lmCameraStationRows"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                        <div class="table-wrap" id="lmCameraAssignments" hidden>
+                            <table>
+                                <thead><tr><th>Label</th><th>Source</th><th>Actions</th></tr></thead>
+                                <tbody id="lmCameraRows"></tbody>
+                            </table>
+                        </div>
+                        <form class="form-grid mt-3" id="lmCameraForm" hidden>
+                            <label class="field">
+                                <span>Camera source</span>
+                                <select id="lmCameraSource" required></select>
+                            </label>
+                            <label class="field">
+                                <span>Label shown to users</span>
+                                <input id="lmCameraLabel" maxlength="80" required>
+                            </label>
+                            <div><button class="primary-btn" type="submit" id="lmCameraAssign">Assign camera</button></div>
+                        </form>
+                    </div>
+                </div>
+            </section>
+
             <section class="grid single-column" data-lm-tab-section="notifications" data-lm-order="10">
                 <div class="card">
                     <div class="card-header">
@@ -1232,16 +1280,17 @@
                     Loading certificate trust state...
                 </div>
                 <div class="form-grid">
-                    <label class="field full">
-                        <span>Station certificate (.cer, .crt, .der or .pem)</span>
+                    <div class="field full">
+                        <span>Station certificate</span>
                         <div class="file-picker">
-                            <label class="file-picker-button" for="winrmTrustCertificate">Choose certificate</label>
+                            <label class="file-picker-button" for="winrmTrustCertificate">Choose file (manual fallback)</label>
                             <input class="file-picker-input" type="file" id="winrmTrustCertificate"
                                 accept=".cer,.crt,.der,.pem,application/x-x509-ca-cert,application/pkix-cert,text/plain">
                             <span class="file-picker-name" id="winrmTrustCertificateName" aria-live="polite">No file selected</span>
                         </div>
-                        <span class="hint">Select the public certificate exported by Lab Station. Private keys are never accepted or stored.</span>
-                    </label>
+                        <button class="ghost-btn" id="fetchWinrmTrustFromStation" type="button">Retrieve from Station</button>
+                        <span class="hint">The Gateway retrieves the public certificate. Compare its SHA-256 fingerprint with the value shown by Lab Station before saving trust.</span>
+                    </div>
                 </div>
                 <div class="winrm-trust-preview" id="winrmTrustPreview" hidden>
                     <div class="form-section-title">Certificate preview</div>
@@ -1557,6 +1606,7 @@
 
     <script src="../assets/js/auth-token-handler.js?v=auth-token-modal-svg-v2"></script>
     <script src="../assets/js/lab-manager-tabs.js?v=lab-manager-tabs-v3"></script>
+    <script src="../assets/js/lab-manager-cameras.js?v=2"></script>
     <script src="../assets/js/lab-manager-income.js?v=lab-manager-income-v1"></script>
     <script src="../assets/js/core/state.js?v=lab-manager-state-v1"></script>
     <script src="../assets/js/core/api-client.js?v=lab-manager-api-client-v1"></script>
@@ -1567,8 +1617,8 @@
     <script src="../assets/js/lab-manager-host-renderers.js?v=lab-manager-host-renderers-v18"></script>
     <script src="../assets/js/lab-manager-host-discovery.js?v=lab-manager-host-discovery-v2"></script>
     <script src="../assets/js/lab-manager-winrm-credentials.js?v=lab-manager-winrm-credentials-v1"></script>
-    <script src="../assets/js/lab-manager-winrm-trust.js?v=lab-manager-winrm-trust-v1"></script>
-    <script src="../assets/js/lab-manager-winrm-trust-modal.js?v=lab-manager-winrm-trust-modal-v1"></script>
+    <script src="../assets/js/lab-manager-winrm-trust.js?v=lab-manager-winrm-trust-v2"></script>
+    <script src="../assets/js/lab-manager-winrm-trust-modal.js?v=lab-manager-winrm-trust-modal-v2"></script>
     <script src="../assets/js/lab-manager-host-provisioning.js?v=lab-manager-host-provisioning-v2"></script>
     <script src="../assets/js/lab-manager-host-modals.js?v=lab-manager-host-modals-v5"></script>
     <script src="../assets/js/lab-manager-host-view.js?v=lab-manager-host-view-v2"></script>
@@ -1579,7 +1629,7 @@
     <script src="../assets/js/lab-manager-host-actions.js?v=lab-manager-host-actions-v7"></script>
     <script src="../assets/js/lab-manager-wake-ops.js?v=lab-manager-wake-ops-v3"></script>
     <script src="../assets/js/lab-manager-shutdown-ops.js?v=lab-manager-shutdown-ops-v1"></script>
-    <script src="../assets/js/lab-manager-host-feature.js?v=lab-manager-host-feature-v13"></script>
+    <script src="../assets/js/lab-manager-host-feature.js?v=lab-manager-host-feature-v14"></script>
     <script src="../assets/js/lab-manager-fmu-station.js?v=lab-manager-fmu-station-v3"></script>
     <script src="../assets/js/core/toast.js?v=lab-manager-toast-v3"></script>
     <script src="../assets/js/lab-manager-notifications-access.js?v=lab-manager-notifications-access-v2"></script>

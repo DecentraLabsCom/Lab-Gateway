@@ -7,6 +7,8 @@ from flask import Flask
 
 from app_hooks import register_app_hooks
 from aas_lab_sync_blueprint import create_aas_lab_sync_blueprint
+from camera_access_blueprint import create_camera_access_blueprint
+from camera_station_blueprint import create_camera_station_blueprint
 from guacamole_connections_blueprint import create_guacamole_connections_blueprint
 from guacamole_provision_blueprint import create_guacamole_provision_blueprint
 from health_blueprint import create_health_blueprint
@@ -67,6 +69,20 @@ def register_blueprints(app: Flask, providers: Mapping[str, Any]) -> None:
     get = providers.__getitem__
 
     app.register_blueprint(get("power_bp"))
+    app.register_blueprint(create_camera_access_blueprint(
+        has_active_reservation=lambda reservation, lab: get("RESERVATION_AUTOMATOR").has_active_reservation(reservation, lab),
+    ))
+    app.register_blueprint(create_camera_station_blueprint(
+        resolve_host_by_lab=lambda lab_id: get("resolve_host_by_lab")(lab_id),
+        resolve_lab_access_key=lambda lab_id: get("resolve_lab_access_key")(lab_id),
+        run_station_command=lambda *args, **kwargs: get("run_station_command")(*args, **kwargs),
+        register_camera=lambda **kwargs: get("register_camera_with_relay")(
+            base_url=get("CAMERA_RELAY_URL"),
+            internal_token=get("OPS_INTERNAL_AUTH_TOKEN"),
+            post=get("requests").post,
+            **kwargs,
+        ),
+    ))
     app.register_blueprint(
         create_station_api_blueprint(
             find_host=lambda host_name: get("HOSTS").get(host_name) if host_name else None,
@@ -346,6 +362,7 @@ def register_blueprints(app: Flask, providers: Mapping[str, Any]) -> None:
                 message,
                 exc,
             ),
+            fetch_station_certificate=lambda host: get("_fetch_winrm_peer_certificate")(host),
         )
     )
     app.register_blueprint(
@@ -402,6 +419,7 @@ def register_blueprints(app: Flask, providers: Mapping[str, Any]) -> None:
                 *args,
                 **kwargs,
             ),
+            fetch_station_certificate=lambda host: get("_fetch_winrm_peer_certificate")(host),
         )
     )
     app.register_blueprint(

@@ -39,6 +39,7 @@ local specs = {
     "tests.unit.demo_guard_spec",
     "tests.unit.demo_handoff_spec",
     "tests.unit.access_code_exchange_spec",
+    "tests.unit.camera_relay_spec",
     "tests.unit.reservation_connection_signal_spec"
 }
 

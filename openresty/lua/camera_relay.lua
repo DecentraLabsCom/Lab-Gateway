@@ -1,0 +1,116 @@
+local access_handler = require "modules.access_handler"
+local hex = require "modules.hex"
+local http = require "resty.http"
+local sha256 = require "resty.sha256"
+
+ngx.header["Cache-Control"] = "no-store"
+ngx.header["X-Content-Type-Options"] = "nosniff"
+
+local uri = ngx.var.uri
+local admin_prefix = "/ops/cameras/"
+local viewer_prefix = "/guacamole/cameras/"
+local admin = uri:sub(1, #admin_prefix) == admin_prefix
+local method = ngx.req.get_method()
+local suffix = uri:sub(#(admin and admin_prefix or viewer_prefix) + 1)
+local config = ngx.shared.config
+local gateway_id = config:get("gateway_id") or ""
+local origin = ngx.var.http_origin
+
+if ngx.var.args or #suffix > 180 or not suffix:match("^[a-z0-9/%-]*$") then
+    return ngx.exit(400)
+end
+if method ~= "GET" and (ngx.var.http_x_camera_request ~= "1"
+    or (origin and origin ~= "https://" .. gateway_id and origin ~= "https://" .. (ngx.var.http_host or ""))) then
+    return ngx.exit(403)
+end
+
+local key = os.getenv("OPS_INTERNAL_AUTH_TOKEN") or ""
+if key == "" then
+    return ngx.exit(503)
+end
+local function authorize_reservation(ctx)
+    local cache = ngx.shared.camera_reservations
+    local cache_key = ctx.jwt_lab_id .. ":" .. ctx.jwt_reservation_key
+    if cache:get(cache_key) == true then
+        return 204
+    end
+    local ops_url = config:get("ops_api_url") or "http://ops-worker:8081"
+    local internal_header = os.getenv("OPS_INTERNAL_AUTH_HEADER") or "X-Ops-Internal-Token"
+    local ops = http.new()
+    ops:set_timeouts(1000, 1000, 4000)
+    local response = ops:request_uri(ops_url:gsub("/+$", "") .. "/api/camera-reservation", {
+        method = "GET",
+        query = { reservation = ctx.jwt_reservation_key, lab = ctx.jwt_lab_id },
+        headers = { [internal_header] = key },
+        keepalive_timeout = 10000,
+        keepalive_pool = 8,
+    })
+    if response and response.status == 204 then
+        cache:set(cache_key, true, 5)
+        return 204
+    end
+    return response and response.status == 403 and 403 or 503
+end
+
+local station_route = admin and suffix:sub(1, 9) == "stations/"
+local headers = {}
+local upstream_url
+if station_route then
+    local ops_url = config:get("ops_api_url") or "http://ops-worker:8081"
+    local internal_header = os.getenv("OPS_INTERNAL_AUTH_HEADER") or "X-Ops-Internal-Token"
+    headers[internal_header] = key
+    upstream_url = ops_url:gsub("/+$", "") .. "/api/camera-station/" .. suffix:sub(10)
+else
+    headers["X-Camera-Key"] = key
+    upstream_url = "http://camera-relay:8080" .. (admin and "/admin/" or "/viewer/") .. suffix
+end
+if not admin then
+    access_handler.run(ngx)
+    local ctx = ngx.ctx
+    local connection = ctx.jwt_jti and ngx.shared.cache:get("camera_connection:" .. ctx.jwt_jti)
+    if not ctx.jwt_authenticated or not ctx.jwt_reservation_key or not ctx.jwt_lab_id or not connection then
+        return ngx.exit(403)
+    end
+    if suffix ~= "" and method ~= "DELETE" then
+        local status = authorize_reservation(ctx)
+        if status ~= 204 then
+            return ngx.exit(status)
+        end
+    end
+    local digest = sha256:new()
+    digest:update(ctx.jwt_jti)
+    headers["X-Camera-Session"] = hex.encode(digest:final())
+    headers["X-Camera-Lab"] = ctx.jwt_lab_id
+    headers["X-Camera-Connection"] = connection
+    headers["X-Camera-Expires"] = tostring(ctx.jwt_exp)
+end
+
+ngx.req.read_body()
+local body = ngx.req.get_body_data()
+if body then
+    headers["Content-Type"] = ngx.var.content_type
+end
+local client = http.new()
+client:set_timeouts(1000, 1000, 10000)
+local response = client:request_uri(upstream_url, {
+    method = method,
+    headers = headers,
+    body = body,
+    keepalive_timeout = 10000,
+    keepalive_pool = 8,
+})
+if not response then
+    return ngx.exit(503)
+end
+
+ngx.status = response.status
+ngx.header["Content-Type"] = response.headers["Content-Type"]
+if admin and suffix == "sources" then
+    ngx.header["X-Camera-Gateway-ID"] = gateway_id
+end
+if response.status == 201 then
+    ngx.header["Location"] = response.headers["Location"]
+end
+if response.status ~= 204 then
+    ngx.print(response.body)
+end

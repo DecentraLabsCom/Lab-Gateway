@@ -1,0 +1,365 @@
+import sys
+from pathlib import Path
+
+import pytest
+from werkzeug.exceptions import HTTPException
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import camera_relay
+from camera_relay import CameraRelay, MediaError, Peer, create_app
+
+
+class Media:
+    def __init__(self, names=("bench", "scope")):
+        self.names = names
+        self.configured = {}
+        self.deleted = []
+        self.fail_source = False
+
+    def profiles(self):
+        result = {name: ["low", "high"] for name in self.names}
+        for path in self.configured:
+            camera, profile = path.removeprefix("cam-").rsplit("-", 1)
+            result.setdefault(camera, []).append(profile)
+        result = {camera: [profile for profile in ("low", "high") if profile in profiles]
+                  for camera, profiles in result.items()}
+        return result
+
+    def set_source(self, path, source, *, replace=False):
+        if self.fail_source:
+            raise MediaError("private source failure")
+        if path in self.configured and not replace:
+            raise MediaError("path already exists")
+        self.configured[path] = source
+
+    def delete_source(self, path):
+        self.deleted.append(path)
+        self.configured.pop(path, None)
+
+    def ice_servers(self, path):
+        return [{"urls": f"stun:{path}.example"}]
+
+    def offer(self, path, sdp):
+        return b"answer", f"/{path}/whep/{len(sdp):08d}-1234-1234-1234-123456789abc"
+
+    def close(self, _resource):
+        pass
+
+
+@pytest.fixture
+def service(tmp_path):
+    clock = [1000]
+    relay = CameraRelay(tmp_path / "cameras.db", Media(), lambda: clock[0], lambda: False)
+    app = create_app(relay, "internal")
+    admin = {"X-Camera-Key": "internal"}
+    viewer = {
+        **admin,
+        "X-Camera-Session": "a" * 64,
+        "X-Camera-Lab": "12",
+        "X-Camera-Connection": "5",
+        "X-Camera-Expires": "1050",
+    }
+    client = app.test_client()
+    client.put("/admin/labs/12/5/bench", json={"label": "Workbench"}, headers=admin)
+    return relay, client, admin, viewer, clock
+
+
+def offer(client, viewer, *, content_type="application/sdp", data=b"v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n"):
+    return client.post("/viewer/feeds/bench/low", data=data, content_type=content_type, headers=viewer)
+
+
+def test_admin_lists_sources_and_assignments_and_no_cache(service):
+    _, client, admin, _, _ = service
+
+    sources = client.get("/admin/sources", headers=admin)
+    assert sources.status_code == 200
+    assert sources.json["sources"] == [
+        {"id": "bench", "profiles": ["low", "high"]},
+        {"id": "scope", "profiles": ["low", "high"]},
+    ]
+    assert sources.headers["Cache-Control"] == "no-store"
+    assert client.get("/admin/labs/12/5", headers=admin).json == {
+        "cameras": [{"id": "bench", "label": "Workbench"}]
+    }
+    assert client.get("/admin/labs/0/5", headers=admin).status_code == 400
+    assert client.get("/admin/labs/12/2147483648", headers=admin).status_code == 400
+
+
+def test_authentication_rejects_empty_or_wrong_keys_and_malformed_viewer_scope(service):
+    _, client, admin, viewer, _ = service
+    assert client.get("/admin/sources").status_code == 401
+    assert client.get("/admin/sources", headers={"X-Camera-Key": "wrong"}).status_code == 401
+    assert create_app(service[0], "").test_client().get("/admin/sources").status_code == 401
+
+    invalid_viewers = (
+        {"X-Camera-Session": "short"},
+        {"X-Camera-Lab": "0"},
+        {"X-Camera-Connection": "2147483648"},
+        {"X-Camera-Expires": "not-a-time"},
+        {"X-Camera-Expires": "1000"},
+    )
+    assert [client.get("/viewer/", headers={**viewer, **changed}).status_code
+            for changed in invalid_viewers] == [403] * len(invalid_viewers)
+
+
+def test_assignment_validates_ids_label_and_source_and_supports_delete(service):
+    _, client, admin, _, _ = service
+    assert client.put("/admin/labs/0/5/bench", json={"label": "Desk"}, headers=admin).status_code == 400
+    assert client.put("/admin/labs/12/5/bad_name", json={"label": "Desk"}, headers=admin).status_code == 400
+    for payload in (None, {}, {"label": 12}, {"label": "   "}, {"label": "x" * 81}):
+        assert client.put("/admin/labs/12/5/scope", json=payload, headers=admin).status_code == 400
+    assert client.put("/admin/labs/12/5/missing", json={"label": "Missing"}, headers=admin).status_code == 404
+    assert client.put("/admin/labs/12/5/scope", json={"label": "  Scope  "}, headers=admin).status_code == 204
+    assert client.delete("/admin/labs/12/5/scope", headers=admin).status_code == 204
+
+
+def station_import_payload(camera="workbench", profiles=None):
+    password = "a" * 48
+    profiles = profiles or {"low": f"rtsp://gateway:{password}@192.168.10.32:8554/cam-{camera}-low"}
+    return {
+        "camera": camera,
+        "stationAddress": "192.168.10.32",
+        "profiles": profiles,
+        "lab": "12",
+        "connection": "5",
+        "label": "Workbench",
+    }
+
+
+def test_station_import_registers_on_demand_paths_and_assigns_without_returning_secrets(service):
+    relay, client, admin, _, _ = service
+    payload = station_import_payload("workbench", {
+        "low": "rtsp://gateway:" + "a" * 48 + "@192.168.10.32:8554/cam-workbench-low",
+        "high": "rtsp://gateway:" + "b" * 48 + "@192.168.10.32:8554/cam-workbench-high",
+    })
+
+    response = client.post("/admin/import", json=payload, headers=admin)
+
+    assert response.status_code == 201
+    assert response.json == {"camera": {"id": "workbench", "profiles": ["low", "high"]}}
+    assert "a" * 48 not in response.get_data(as_text=True)
+    assert relay.media.configured == {
+        "cam-workbench-low": payload["profiles"]["low"],
+        "cam-workbench-high": payload["profiles"]["high"],
+    }
+    assert relay.assignments("12", "5") == [
+        {"id": "bench", "label": "Workbench"},
+        {"id": "workbench", "label": "Workbench"},
+    ]
+    assert relay.media.profiles()["workbench"] == ["low", "high"]
+    assert CameraRelay(relay.database, Media()).managed_sources() == [
+        ("workbench", "high", payload["profiles"]["high"]),
+        ("workbench", "low", payload["profiles"]["low"]),
+    ]
+
+
+def test_station_import_is_idempotent_and_updates_only_relay_managed_paths(service):
+    relay, client, admin, _, _ = service
+    payload = station_import_payload()
+    assert client.post("/admin/import", json=payload, headers=admin).status_code == 201
+    payload["label"] = "Updated label"
+
+    response = client.post("/admin/import", json=payload, headers=admin)
+
+    assert response.status_code == 201
+    assert relay.assignments("12", "5") == [
+        {"id": "workbench", "label": "Updated label"},
+        {"id": "bench", "label": "Workbench"},
+    ]
+    assert len(relay.media.configured) == 1
+
+
+def test_station_import_validates_payload_and_protects_existing_static_paths(service):
+    relay, client, admin, _, _ = service
+    assert client.post("/admin/import", json=station_import_payload("bench"), headers=admin).status_code == 409
+    assert client.post("/admin/import", json={"camera": "../../tmp"}, headers=admin).status_code == 400
+    bad_source = station_import_payload(profiles={"low": "rtsp://user:pass@203.0.113.1:8554/cam-workbench-low"})
+    assert client.post("/admin/import", json=bad_source, headers=admin).status_code == 400
+    duplicate = station_import_payload(profiles={
+        "low": "rtsp://gateway:" + "a" * 48 + "@192.168.10.32:8554/cam-workbench-low",
+        "extra": "rtsp://gateway:" + "b" * 48 + "@192.168.10.32:8554/cam-workbench-extra",
+    })
+    assert client.post("/admin/import", json=duplicate, headers=admin).status_code == 400
+    assert not relay.media.configured
+    assert relay.assignments("12", "5") == [{"id": "bench", "label": "Workbench"}]
+
+
+def test_station_import_rolls_back_paths_when_assignment_capacity_is_full(service):
+    relay, client, admin, _, _ = service
+    assert client.delete("/admin/labs/12/5/bench", headers=admin).status_code == 204
+    relay.media.names = tuple(f"static-{index}" for index in range(6))
+    for index in range(6):
+        assert client.put(f"/admin/labs/12/5/static-{index}", json={"label": f"Static {index}"}, headers=admin).status_code == 204
+
+    response = client.post("/admin/import", json=station_import_payload(), headers=admin)
+
+    assert response.status_code == 409
+    assert relay.media.configured == {}
+    assert relay.media.deleted == []
+
+
+def test_station_import_removes_a_managed_profile_when_station_export_no_longer_has_it(service):
+    relay, client, admin, _, _ = service
+    high = "rtsp://gateway:" + "b" * 48 + "@192.168.10.32:8554/cam-workbench-high"
+    payload = station_import_payload("workbench", {
+        "low": "rtsp://gateway:" + "a" * 48 + "@192.168.10.32:8554/cam-workbench-low",
+        "high": high,
+    })
+    assert client.post("/admin/import", json=payload, headers=admin).status_code == 201
+
+    payload["profiles"] = {"low": payload["profiles"]["low"]}
+    assert client.post("/admin/import", json=payload, headers=admin).status_code == 201
+
+    assert relay.media.deleted == ["cam-workbench-high"]
+    assert relay.managed_sources() == [("workbench", "low", payload["profiles"]["low"])]
+
+
+def test_managed_sources_are_reapplied_to_mediamtx_after_relay_restart(service):
+    relay, client, admin, _, _ = service
+    payload = station_import_payload()
+    assert client.post("/admin/import", json=payload, headers=admin).status_code == 201
+
+    restarted_media = Media(names=())
+    restarted = CameraRelay(relay.database, restarted_media)
+    restarted.restore_managed_sources()
+
+    assert restarted_media.configured == {
+        "cam-workbench-low": payload["profiles"]["low"],
+    }
+
+
+def test_station_import_rolls_back_media_when_control_api_fails(service):
+    relay, client, admin, _, _ = service
+    relay.media.fail_source = True
+
+    response = client.post("/admin/import", json=station_import_payload(), headers=admin)
+
+    assert response.status_code == 503
+    assert relay.assignments("12", "5") == [{"id": "bench", "label": "Workbench"}]
+    assert client.get("/admin/sources", headers=admin).json["sources"] == [
+        {"id": "bench", "profiles": ["low", "high"]},
+        {"id": "scope", "profiles": ["low", "high"]},
+    ]
+
+
+def test_camera_assignment_limit_is_six_but_existing_camera_can_be_renamed(service):
+    relay, client, admin, _, _ = service
+    relay.media.names = tuple(f"cam-{index}" for index in range(7))
+    assert client.delete("/admin/labs/12/5/bench", headers=admin).status_code == 204
+    for index in range(6):
+        response = client.put(f"/admin/labs/12/5/cam-{index}", json={"label": f"Camera {index}"}, headers=admin)
+        assert response.status_code == 204
+    assert client.put("/admin/labs/12/5/cam-0", json={"label": "Renamed"}, headers=admin).status_code == 204
+    assert client.put("/admin/labs/12/5/cam-6", json={"label": "Seventh"}, headers=admin).status_code == 409
+
+
+def test_viewer_can_list_empty_assignment_and_fetch_ice_configuration(service):
+    relay, client, admin, viewer, _ = service
+    assert client.delete("/admin/labs/12/5/bench", headers=admin).status_code == 204
+    assert client.get("/viewer/", headers=viewer).json == {"connectionId": "5", "cameras": [], "maxProfile": "high"}
+    assert client.get("/viewer/feeds/bench/low", headers=viewer).status_code == 404
+    assert client.put("/admin/labs/12/5/bench", json={"label": "Workbench"}, headers=admin).status_code == 204
+    assert client.get("/viewer/feeds/bench/low", headers=viewer).json == {
+        "iceServers": [{"urls": "stun:cam-bench-low.example"}]
+    }
+
+    relay.media.ice_servers = lambda _path: (_ for _ in ()).throw(MediaError("offline"))
+    assert client.get("/viewer/feeds/bench/low", headers=viewer).status_code == 503
+    assert client.get("/viewer/feeds/bench/unknown", headers=viewer).status_code == 404
+
+
+def test_offer_rejects_wrong_content_type_non_video_sdp_and_large_body(service):
+    _, client, _, viewer, _ = service
+    assert offer(client, viewer, content_type="application/json").status_code == 415
+    assert offer(client, viewer, data=b"v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n").status_code == 400
+    assert offer(client, viewer, data=b"m=video 9 RTP\r\nm=video 9 RTP\r\n").status_code == 400
+    assert offer(client, viewer, data=b"v=0\r\nm=video 9 RTP\r\n" + b"a" * (49 * 1024)).status_code == 413
+
+
+def test_media_failure_cleans_up_peer_and_returns_service_unavailable(service):
+    relay, client, _, viewer, _ = service
+    relay.media.offer = lambda *_args: (_ for _ in ()).throw(MediaError("offline"))
+
+    response = offer(client, viewer)
+
+    assert response.status_code == 503
+    assert response.json == {"error": "Camera relay or source is unavailable."}
+    assert relay.peers == {}
+
+
+@pytest.mark.parametrize("peer_count,session_count", [(camera_relay.MAX_PEERS, 0), (0, camera_relay.MAX_PEERS_PER_SESSION)])
+def test_offer_enforces_global_and_per_session_peer_limits(service, peer_count, session_count):
+    relay, client, _, viewer, _ = service
+    relay.peers = {
+        str(index): Peer("b" * 64 if index >= session_count else viewer["X-Camera-Session"],
+                         "12", "5", "bench", 1100)
+        for index in range(peer_count + session_count)
+    }
+
+    assert offer(client, viewer).status_code == 429
+
+
+def test_peer_renewal_and_close_require_live_reservation_binding(service):
+    _, client, _, viewer, clock = service
+    response = offer(client, viewer)
+    peer_url = response.headers["Location"].replace("/guacamole/cameras/", "/viewer/")
+    assert response.status_code == 201
+    assert client.post(peer_url, headers={**viewer, "X-Camera-Lab": "13"}).status_code == 404
+    clock[0] = 1024
+    assert client.post(peer_url, headers=viewer).status_code == 404
+    assert client.delete(peer_url, headers=viewer).status_code == 404
+
+
+def test_offer_rechecks_assignment_after_the_initial_profile_check(service, monkeypatch):
+    relay, _, _, viewer, _ = service
+    original_assignments = relay.assignments
+    calls = []
+
+    def remove_between_checks(lab, connection):
+        calls.append((lab, connection))
+        return original_assignments(lab, connection) if len(calls) == 1 else []
+
+    monkeypatch.setattr(relay, "assignments", remove_between_checks)
+    with pytest.raises(HTTPException) as error:
+        relay.open(viewer["X-Camera-Session"], "12", "5", 1050, "bench", "low", b"offer")
+
+    assert error.value.code == 404
+    assert calls == [("12", "5"), ("12", "5")]
+    assert relay.peers == {}
+
+
+def test_offer_rejects_reservation_that_expires_before_peer_creation(service):
+    relay, _, _, viewer, clock = service
+    with pytest.raises(HTTPException) as error:
+        relay.open(viewer["X-Camera-Session"], "12", "5", clock[0], "bench", "low", b"offer")
+
+    assert error.value.code == 403
+    assert relay.peers == {}
+
+
+def test_offer_reaps_media_if_reservation_expires_during_negotiation(service):
+    relay, _, _, viewer, clock = service
+    closed = []
+    relay.media.offer = lambda *_args: (clock.__setitem__(0, 1024) or b"answer", "/peer/resource")
+    relay.media.close = closed.append
+
+    with pytest.raises(HTTPException) as error:
+        relay.open(viewer["X-Camera-Session"], "12", "5", 1050, "bench", "low", b"offer")
+
+    assert error.value.code == 403
+    relay.reap()
+    assert closed == ["/peer/resource"]
+
+
+def test_reaper_keeps_peer_when_media_close_fails(service):
+    relay, client, _, viewer, clock = service
+    response = offer(client, viewer)
+    peer_url = response.headers["Location"].replace("/guacamole/cameras/", "/viewer/")
+    peer_id = peer_url.rsplit("/", 1)[1]
+    relay.media.close = lambda _resource: (_ for _ in ()).throw(MediaError("offline"))
+    clock[0] = 1024
+
+    with pytest.raises(MediaError):
+        relay.reap()
+
+    assert peer_id in relay.peers

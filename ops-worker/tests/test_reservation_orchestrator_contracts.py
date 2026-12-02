@@ -2,6 +2,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import Mock
 
+from sqlalchemy import create_engine, text
+
 from reservation_orchestrator import ReservationOrchestrator
 from reservation_orchestrator import SchedulerProtocol
 
@@ -91,6 +93,40 @@ def test_remote_candidates_preserve_auth_scope_window_and_filtering():
         "X-Gateway-ID": "lite.example",
         "X-Reservation-Projection-Token": "projection-secret",
     }
+
+
+def test_camera_reservation_checks_current_lite_projection():
+    reservation = "0x" + "a" * 64
+    row = {
+        "transactionHash": reservation, "labId": "42", "status": "ACTIVE",
+        "startTime": "2026-09-14T11:00:00Z", "endTime": "2026-09-14T13:00:00Z",
+    }
+    http_get = Mock(return_value=_Response({"gatewayId": "lite.example", "reservations": [row]}))
+    orchestrator = _orchestrator(
+        http_get=http_get,
+        RESERVATION_PROJECTION_URL="https://full.example/projection",
+        RESERVATION_PROJECTION_GATEWAY_ID="lite.example",
+        RESERVATION_PROJECTION_TOKEN="projection-secret",
+    )
+    assert orchestrator.has_active_reservation(reservation, "42")
+    assert http_get.call_args.kwargs["params"]["from"] == http_get.call_args.kwargs["params"]["to"]
+    assert not orchestrator.has_active_reservation(reservation, "43")
+    row["status"] = "CANCELLED"
+    assert not orchestrator.has_active_reservation(reservation, "42")
+
+
+def test_camera_reservation_checks_full_database_and_rejects_cancellation():
+    orchestrator = _orchestrator()
+    orchestrator.engine = create_engine("sqlite://")
+    orchestrator.sql_text = text
+    with orchestrator.engine.begin() as conn:
+        conn.execute(text("CREATE TABLE lab_reservations (transaction_hash TEXT, lab_id TEXT, status TEXT, start_time DATETIME, end_time DATETIME)"))
+        conn.execute(text("INSERT INTO lab_reservations VALUES ('booking', '42', 'CONFIRMED', '2026-09-14 11:00:00', '2026-09-14 13:00:00')"))
+    assert orchestrator.has_active_reservation("booking", "42")
+    assert not orchestrator.has_active_reservation("booking", "43")
+    with orchestrator.engine.begin() as conn:
+        conn.execute(text("UPDATE lab_reservations SET status='CANCELLED'"))
+    assert not orchestrator.has_active_reservation("booking", "42")
 
 
 def test_register_preserves_disabled_and_enabled_job_contract():

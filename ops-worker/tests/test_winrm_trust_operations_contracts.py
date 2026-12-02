@@ -76,6 +76,8 @@ def test_store_projects_metadata_and_uses_managed_paths():
 
 def test_trust_http_status_preserves_public_mapping():
     assert trust_http_status("WINRM_TRUST_STORAGE_UNAVAILABLE") == 503
+    assert trust_http_status("WINRM_CERTIFICATE_FETCH_FAILED") == 503
+    assert trust_http_status("WINRM_CERTIFICATE_FETCH_UNSUPPORTED") == 422
     assert trust_http_status("WINRM_CERTIFICATE_EXPIRED") == 422
     assert trust_http_status("WINRM_TRUST_INVALID") == 400
 

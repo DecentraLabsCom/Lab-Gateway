@@ -144,12 +144,21 @@ denominator) and requires at least 80% coverage:
 
 ```powershell
 python -m pip install -r requirements-dev.txt
-python -m pytest tests `
+python -m pytest tests ../camera-relay/tests `
   --cov=worker `
   --cov=ops_aas_generator `
   --cov=rotate_secrets `
   --cov=power `
   --cov=power_credentials `
+  --cov=station_contract `
+  --cov=station_credentials `
+  --cov=station_ssh_trust `
+  --cov=station_api_blueprint `
+  --cov=station_transport `
+  --cov=station_transport_factory `
+  --cov=transports.ssh `
+  --cov=camera_access_blueprint `
+  --cov=camera_relay `
   --cov-report=term-missing `
   --cov-report=xml:coverage.xml `
   --cov-fail-under=80 -q

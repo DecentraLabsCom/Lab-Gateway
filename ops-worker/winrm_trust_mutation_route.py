@@ -34,6 +34,8 @@ def handle_winrm_trust_put(
     trust_ref_mismatch_message: str,
     jsonify: Callable[[Any], Any],
     internal_error_response: Callable[..., Any],
+    fetch_station_certificate: Optional[Callable[[Dict[str, Any]], bytes]] = None,
+    from_station: bool = False,
 ) -> Any:
     """Save a certificate after fingerprint and host trust confirmation."""
     host = find_host(host_name)
@@ -65,7 +67,15 @@ def handle_winrm_trust_put(
             except ValueError as exc:
                 raise trust_error_type("WINRM_TRUST_REF_MISMATCH", trust_ref_mismatch_message) from exc
 
-        raw = read_certificate_upload()
+        if from_station:
+            if fetch_station_certificate is None:
+                raise trust_error_type(
+                    "WINRM_CERTIFICATE_FETCH_UNSUPPORTED",
+                    "Certificate retrieval is unavailable",
+                )
+            raw = fetch_station_certificate(host)
+        else:
+            raw = read_certificate_upload()
         certificate = parse_certificate(raw)
         metadata = validate_certificate(certificate, host)
         if metadata["fingerprintSha256"] != submitted_fingerprint:

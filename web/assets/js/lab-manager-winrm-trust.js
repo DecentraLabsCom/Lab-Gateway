@@ -64,6 +64,26 @@
             }
         }
 
+        async function previewFromStation(host) {
+            try {
+                const res = await fetchImpl(
+                    `/ops/api/hosts/${encodeURIComponent(host)}/winrm-trust/station-preview`,
+                    { method: 'POST' },
+                );
+                const body = await res.json().catch(() => ({}));
+                if (body.preview) onPreview(body.preview);
+                if (!res.ok) throw new Error(formatErrorMessage(body, res.status));
+                const readyPreview = { ...body.preview, valid: true, source: 'station' };
+                onReady(readyPreview);
+                return readyPreview;
+            } catch (err) {
+                onPreviewError(err);
+                return false;
+            } finally {
+                onPreviewFinished();
+            }
+        }
+
         async function save(host, file, previewData) {
             try {
                 const form = new formDataCtor();
@@ -73,6 +93,32 @@
                 const res = await fetchImpl(
                     `/ops/api/hosts/${encodeURIComponent(host)}/winrm-trust`,
                     { method: 'PUT', body: form },
+                );
+                const body = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(formatErrorMessage(body, res.status));
+                await onSaved(host, body);
+                return true;
+            } catch (err) {
+                onSaveError(err);
+                return false;
+            } finally {
+                onSaveFinished();
+            }
+        }
+
+        async function saveFromStation(host, previewData) {
+            try {
+                const res = await fetchImpl(
+                    `/ops/api/hosts/${encodeURIComponent(host)}/winrm-trust/station`,
+                    {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            source: 'station',
+                            fingerprintSha256: previewData.fingerprintSha256,
+                            trustRef: previewData.trustRef || '',
+                        }),
+                    },
                 );
                 const body = await res.json().catch(() => ({}));
                 if (!res.ok) throw new Error(formatErrorMessage(body, res.status));
@@ -104,7 +150,7 @@
             }
         }
 
-        return Object.freeze({ load, preview, save, remove });
+        return Object.freeze({ load, preview, previewFromStation, save, saveFromStation, remove });
     }
 
     root.LabManagerWinrmTrust = Object.freeze({ createController });

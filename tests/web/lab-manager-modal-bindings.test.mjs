@@ -31,6 +31,7 @@ test('binds host and WinRM modal controls without embedding modal behavior', () 
     saveCredentials: () => {},
     closeTrust: () => {},
     previewTrust: () => {},
+    fetchTrustFromStation: () => {},
     saveTrust: () => {},
     verifyTrust: () => {},
     deleteTrust: () => {},
@@ -49,6 +50,7 @@ test('binds host and WinRM modal controls without embedding modal behavior', () 
     ['closeTrust', 'click'],
     ['cancelTrust', 'click'],
     ['previewTrust', 'click'],
+    ['fetchTrustFromStation', 'click'],
     ['saveTrust', 'click'],
     ['verifyTrust', 'click'],
     ['deleteTrust', 'click'],
@@ -73,6 +75,7 @@ test('binds host and WinRM modal controls without embedding modal behavior', () 
       ['closeTrust', 'click'],
       ['cancelTrust', 'click'],
       ['previewTrust', 'click'],
+      ['fetchTrustFromStation', 'click'],
       ['saveTrust', 'click'],
       ['verifyTrust', 'click'],
       ['deleteTrust', 'click'],
@@ -85,6 +88,7 @@ test('binds host and WinRM modal controls without embedding modal behavior', () 
   );
   assert.equal(events[0].callback, callbacks.closeProvision);
   assert.equal(events[2].callback, callbacks.saveProvision);
-  assert.equal(events[12].callback, callbacks.trustCertificateSelected);
-  assert.equal(events[16].callback, callbacks.saveEdit);
+  assert.equal(events[9].callback, callbacks.fetchTrustFromStation);
+  assert.equal(events[13].callback, callbacks.trustCertificateSelected);
+  assert.equal(events[17].callback, callbacks.saveEdit);
 });

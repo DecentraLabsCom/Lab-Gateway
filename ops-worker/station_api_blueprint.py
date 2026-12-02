@@ -44,6 +44,11 @@ def create_station_api_blueprint(
         args = payload.get("args", [])
         if not isinstance(args, list) or any(not isinstance(item, str) for item in args):
             return jsonify({"error": "args must be a string array"}), 400
+        if station_command.strip().lower() == "camera":
+            return jsonify({
+                "error": "Camera source reads are reserved for the Lab Manager import flow",
+                "code": "CAMERA_SOURCE_READ_RESTRICTED",
+            }), 403
         try:
             authorized_args = validate_operator_station_action(
                 host,

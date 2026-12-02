@@ -82,6 +82,9 @@ jobs:
       - name: Audit Ops worker dependencies
         run: pip-audit -r ops-worker/requirements.txt
 
+      - name: Audit camera relay dependencies
+        run: pip-audit -r camera-relay/requirements.txt
+
   dependency-review:
     name: Dependency Review
     runs-on: ubuntu-latest

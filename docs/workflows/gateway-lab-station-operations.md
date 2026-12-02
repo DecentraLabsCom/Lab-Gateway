@@ -36,8 +36,14 @@ to a `credential_ref`; the ops worker encrypts the corresponding credentials
 using the required `OPS_SECRETS_KEY`.
 
 WinRM certificate trust is also separate from the credentials. The preferred
-operator path is to upload the public certificate from the host card's
-`WinRM TLS trust` control in Lab Manager. The persistent `ops-data` bind
+operator path is to retrieve the certificate from the host card's `WinRM TLS
+trust` control in Lab Manager. The Gateway reads the TLS peer certificate at
+the configured Station address and port, validates its host identity and
+validity, and displays its SHA-256 fingerprint. The initial TLS probe does not
+trust the peer; compare the fingerprint out of band with the value shown by
+Lab Station before saving. Saving probes the Station again and stores the
+certificate only when its fingerprint still matches. A public certificate
+file upload remains available for recovery. The persistent `ops-data` bind
 mount remains the storage boundary for that per-host trust. For a host whose
 name is `PC-Siemens`, the resulting directory is:
 
@@ -55,10 +61,10 @@ per-host `ca_trust_path` while keeping TLS validation enabled. A certificate
 is never installed as a global trust override and is never trusted for another
 host.
 
-The managed handoff previews the certificate, validates its SAN/CN identity
-and validity dates, requires an explicit SHA-256 confirmation, and then uses
-the certificate only for that host. The manual bootstrap procedure, which
-remains useful for recovery and local deployments, is:
+The managed handoff validates the certificate's SAN/CN identity and validity
+dates, requires an explicit SHA-256 confirmation, and then uses the
+certificate only for that host. The manual bootstrap procedure, which remains
+useful for recovery and local deployments, is:
 
 1. Run `LabStation.exe winrm configure` on the Windows station.
 2. Copy `C:\ProgramData\DecentraLabs\Lab Station\winrm-server.cer` to the
@@ -138,9 +144,11 @@ The current operational API, exposed through the gateway as `/ops/...`, includes
 | `POST /ops/api/hosts/provision` | Create or update a dynamic host after successful discovery. |
 | `PATCH /ops/api/hosts/{hostName}` | Update a dynamic host's name, MAC, WoL broadcast, or platform-specific Station settings. |
 | `POST /ops/api/hosts/winrm-credentials` | Store encrypted Windows v2 WinRM credentials. |
-| `POST /ops/api/hosts/{hostName}/winrm-trust/preview` | Validate and preview a public CER/DER/PEM certificate without persisting it. |
+| `POST /ops/api/hosts/{hostName}/winrm-trust/preview` | Validate and preview an uploaded public CER/DER/PEM certificate without persisting it. |
+| `POST /ops/api/hosts/{hostName}/winrm-trust/station-preview` | Retrieve the configured WinRM TLS peer certificate and preview it without persisting it. |
 | `GET /ops/api/hosts/{hostName}/winrm-trust` | Read per-host trust metadata and classified status. |
 | `PUT /ops/api/hosts/{hostName}/winrm-trust` | Save or replace trust after server-side validation and SHA-256 confirmation. |
+| `PUT /ops/api/hosts/{hostName}/winrm-trust/station` | Re-fetch the Station certificate and save it only if its SHA-256 matches the operator-confirmed fingerprint. |
 | `DELETE /ops/api/hosts/{hostName}/winrm-trust` | Remove the host trust material and return `WINRM_TRUST_REQUIRED` state. |
 | `POST /ops/api/station/credentials/{credential_ref}` | Generate an encrypted Ed25519 SSH credential and return its public key for Linux v3 enrollment. |
 | `POST /ops/api/station/hosts/{hostName}/trust/preview` | Preview the Linux station SSH host key and fingerprint. |

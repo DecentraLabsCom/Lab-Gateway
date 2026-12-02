@@ -566,12 +566,37 @@ class ReservationOrchestrator:
             self.logger.warning("Unable to claim reservation resume after Station close for %s: %s", reservation_id, exc)
             return None
 
-    def _fetch_remote_candidates(self, now: datetime, *, strict: bool = False) -> List[Dict[str, Any]]:
+    def has_active_reservation(self, reservation_id: str, lab_id: str) -> bool:
+        """Check the current reservation window using this Gateway's authority."""
+        now = self.now()
+        if self.projection_url:
+            return any(
+                row["transaction_hash"].lower() == reservation_id
+                and row["lab_id"] == lab_id and row["start_time"] <= now < row["end_time"]
+                for row in self._fetch_remote_candidates(now, strict=True, active_only=True)
+            )
+        if not self.engine:
+            raise RuntimeError("Gateway reservation database is unavailable")
+        with self.engine.connect() as conn:
+            return conn.execute(
+                self.sql_text("""
+                    SELECT 1 FROM lab_reservations
+                    WHERE transaction_hash=:reservation_id AND lab_id=:lab_id
+                      AND status IN ('CONFIRMED', 'ACTIVE')
+                      AND start_time <= :now AND end_time > :now
+                    LIMIT 1
+                """),
+                {"reservation_id": reservation_id, "lab_id": lab_id, "now": now.replace(tzinfo=None)},
+            ).first() is not None
+
+    def _fetch_remote_candidates(
+        self, now: datetime, *, strict: bool = False, active_only: bool = False,
+    ) -> List[Dict[str, Any]]:
         if not self.projection_gateway_id or not self.projection_token:
             raise RuntimeError("Reservation projection credentials are not configured")
-        window_lower = now - timedelta(seconds=self.lookback)
-        window_upper = now + timedelta(seconds=self.start_lead)
-        max_batch = min(500, max(1, int(self.get_env("OPS_RESERVATION_MAX_BATCH", "200"))))
+        window_lower = now if active_only else now - timedelta(seconds=self.lookback)
+        window_upper = now if active_only else now + timedelta(seconds=self.start_lead)
+        max_batch = 500 if active_only else min(500, max(1, int(self.get_env("OPS_RESERVATION_MAX_BATCH", "200"))))
         response = self.http_get(
             self.projection_url,
             headers={

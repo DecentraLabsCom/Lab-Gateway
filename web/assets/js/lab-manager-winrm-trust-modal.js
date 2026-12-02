@@ -28,6 +28,7 @@
             previewDetails,
             fingerprintConfirmed,
             previewButton,
+            fetchButton,
             saveButton,
             verifyButton,
             deleteButton,
@@ -36,6 +37,7 @@
         let savedStatus = 'loading';
         let activeFile = null;
         let activePreview = null;
+        let activeSource = '';
 
         function statusLabel(status) {
             const labels = {
@@ -78,9 +80,11 @@
 
         function updateSaveState() {
             if (previewButton) previewButton.disabled = !activeFile;
+            if (fetchButton) fetchButton.disabled = !activeHost;
+            const hasCandidate = activeSource === 'station' ? Boolean(activePreview) : Boolean(activeFile);
             if (saveButton) {
                 saveButton.disabled = !(
-                    activeFile &&
+                    hasCandidate &&
                     activePreview?.valid === true &&
                     fingerprintConfirmed?.checked === true
                 );
@@ -141,6 +145,7 @@
 
         function handleCertificateSelected() {
             activeFile = certificate?.files?.[0] || null;
+            activeSource = activeFile ? 'upload' : '';
             activePreview = null;
             if (certificateName) {
                 certificateName.textContent = activeFile?.name || 'No file selected';
@@ -158,6 +163,7 @@
             savedStatus = 'loading';
             activeFile = null;
             activePreview = null;
+            activeSource = '';
             certificate.value = '';
             if (certificateName) certificateName.textContent = 'No file selected';
             if (modalHost) {
@@ -182,6 +188,7 @@
             savedStatus = 'unavailable';
             activeFile = null;
             activePreview = null;
+            activeSource = '';
             updateSaveState();
         }
 
@@ -199,9 +206,36 @@
             await trustController.preview(activeHost, activeFile);
         }
 
+        async function fetchFromStation() {
+            if (!activeHost || fetchButton?.disabled) return false;
+            activeFile = null;
+            activeSource = 'station';
+            activePreview = null;
+            if (certificate) certificate.value = '';
+            if (certificateName) certificateName.textContent = 'Retrieving from Station…';
+            renderPreview(null);
+            if (fetchButton) fetchButton.disabled = true;
+            try {
+                const fetchedPreview = await trustController.previewFromStation(activeHost);
+                if (!fetchedPreview) {
+                    activeSource = '';
+                    if (certificateName) certificateName.textContent = 'No file selected';
+                    renderPreview(null);
+                    return false;
+                }
+                if (fetchedPreview && typeof fetchedPreview === 'object') renderPreview(fetchedPreview);
+                if (certificateName) certificateName.textContent = 'Retrieved from Station';
+                return true;
+            } finally {
+                if (fetchButton) fetchButton.disabled = false;
+                updateSaveState();
+            }
+        }
+
         async function save() {
-            if (!activeHost || !activeFile || activePreview?.valid !== true) {
-                showToast('Preview a valid certificate first', 'error');
+            const hasCandidate = activeSource === 'station' ? Boolean(activePreview) : Boolean(activeFile);
+            if (!activeHost || !hasCandidate || activePreview?.valid !== true) {
+                showToast('Retrieve or preview a valid certificate first', 'error');
                 return;
             }
             if (!fingerprintConfirmed?.checked) {
@@ -209,7 +243,11 @@
                 return;
             }
             if (saveButton) saveButton.disabled = true;
-            await trustController.save(activeHost, activeFile, activePreview);
+            if (activeSource === 'station') {
+                await trustController.saveFromStation(activeHost, activePreview);
+            } else {
+                await trustController.save(activeHost, activeFile, activePreview);
+            }
         }
 
         async function verify() {
@@ -229,6 +267,7 @@
                 activeHost,
                 savedStatus,
                 activeFile,
+                activeSource,
                 activePreview,
             };
         }
@@ -236,6 +275,7 @@
         return Object.freeze({
             close,
             delete: remove,
+            fetchFromStation,
             getState,
             handleCertificateSelected,
             load,

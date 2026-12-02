@@ -17,6 +17,8 @@ def handle_winrm_trust_preview(
     trust_http_status: Callable[[str], int],
     jsonify: Callable[[Any], Any],
     internal_error_response: Callable[..., Any],
+    fetch_station_certificate: Optional[Callable[[Dict[str, Any]], bytes]] = None,
+    from_station: bool = False,
 ) -> Any:
     """Preview a certificate without persisting it or exposing parser details."""
     host = find_host(host_name)
@@ -24,7 +26,15 @@ def handle_winrm_trust_preview(
         return jsonify({"error": f"host '{host_name}' not found in config"}), 404
 
     try:
-        raw = read_certificate_upload()
+        if from_station:
+            if fetch_station_certificate is None:
+                raise trust_error_type(
+                    "WINRM_CERTIFICATE_FETCH_UNSUPPORTED",
+                    "Certificate retrieval is unavailable",
+                )
+            raw = fetch_station_certificate(host)
+        else:
+            raw = read_certificate_upload()
         certificate = parse_certificate(raw)
         input_format = "PEM" if b"-----BEGIN CERTIFICATE-----" in raw[:256] else "DER"
         preview = response_metadata(certificate, host, input_format)

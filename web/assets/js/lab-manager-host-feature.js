@@ -72,6 +72,7 @@
         const closeWinrmTrustModalButton = $('#closeWinrmTrustModal');
         const cancelWinrmTrustButton = $('#cancelWinrmTrust');
         const previewWinrmTrustButton = $('#previewWinrmTrust');
+        const fetchWinrmTrustFromStationButton = $('#fetchWinrmTrustFromStation');
         const saveWinrmTrustButton = $('#saveWinrmTrust');
         const verifyWinrmTrustButton = $('#verifyWinrmTrust');
         const deleteWinrmTrustButton = $('#deleteWinrmTrust');
@@ -239,6 +240,10 @@
 
         async function previewWinrmTrust() {
             return winrmTrustModalController?.preview();
+        }
+
+        async function fetchWinrmTrustFromStation() {
+            return winrmTrustModalController?.fetchFromStation();
         }
 
         async function saveWinrmTrust() {
@@ -550,6 +555,7 @@
                 previewDetails: winrmTrustPreviewDetails,
                 fingerprintConfirmed: winrmTrustFingerprintConfirmed,
                 previewButton: previewWinrmTrustButton,
+                fetchButton: fetchWinrmTrustFromStationButton,
                 saveButton: saveWinrmTrustButton,
                 verifyButton: verifyWinrmTrustButton,
                 deleteButton: deleteWinrmTrustButton,
@@ -573,6 +579,7 @@
                 closeTrust: closeWinrmTrustModalButton,
                 cancelTrust: cancelWinrmTrustButton,
                 previewTrust: previewWinrmTrustButton,
+                fetchTrustFromStation: fetchWinrmTrustFromStationButton,
                 saveTrust: saveWinrmTrustButton,
                 verifyTrust: verifyWinrmTrustButton,
                 deleteTrust: deleteWinrmTrustButton,
@@ -597,6 +604,7 @@
                 saveCredentials: saveWinrmCredentials,
                 closeTrust: closeWinrmTrustModal,
                 previewTrust: previewWinrmTrust,
+                fetchTrustFromStation: fetchWinrmTrustFromStation,
                 saveTrust: saveWinrmTrust,
                 verifyTrust: verifyWinrmTrust,
                 deleteTrust: deleteWinrmTrust,

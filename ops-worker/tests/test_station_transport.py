@@ -92,6 +92,8 @@ def test_successful_contextual_results_reject_recovery_required_leases_on_winrm_
         ("service", ["status"]),
         ("fmu-executor", ["restart"]),
         ("artifact.read", ["heartbeat"]),
+        ("camera", ["catalog"]),
+        ("camera", ["export", "workbench-1"]),
     ],
 )
 def test_station_transport_accepts_each_documented_operation(command, args):
@@ -112,6 +114,9 @@ def test_station_transport_accepts_each_documented_operation(command, args):
         ("recovery reboot-if-needed", ["--command=id"]),
         ("local-mode", ["set", "--ttl=1"]),
         ("artifact.read", ["../../etc/passwd"]),
+        ("camera", ["export", "../secrets"]),
+        ("camera", ["export", 17]),
+        ("camera", ["configure", "workbench"]),
         ("identity", ["ignored"]),
     ],
 )
@@ -142,6 +147,24 @@ def test_legacy_winrm_contract_remains_normalized_and_preserves_historical_keys(
     assert result["exit_code"] == 1
     assert result["duration_ms"] == 17
     assert result["metadata"]["platform"] == "windows"
+
+
+def test_camera_export_keeps_source_secret_out_of_station_result_message():
+    secret = "rtsp://gateway:" + "a" * 48 + "@192.168.10.32:8554/cam-workbench-low"
+    runtime = StationTransportRuntime(
+        run_winrm_command=lambda *args, **kwargs: {
+            "exit_code": 0, "stdout": secret, "stderr": "", "duration_ms": 1,
+        },
+        read_winrm_file=lambda *args: "{}",
+        write_winrm_file=lambda *args: None,
+        remove_winrm_file=lambda *args: None,
+    )
+
+    result = runtime.execute({"name": "windows-station"}, "camera", ["export", "workbench"])
+
+    assert result["stdout"] == secret
+    assert result["message"] == "Station camera source exported"
+    assert secret not in result["message"]
 
 
 def test_winrm_dispatcher_v2_sends_a_single_json_argument_and_parses_durable_result():

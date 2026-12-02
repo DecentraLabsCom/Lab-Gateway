@@ -81,6 +81,7 @@ local function run_exchange(opts)
         reservationKey = "0xabc",
         labId = "lab-1"
     }
+    claims.accessKey = opts.access_key or claims.accessKey
 
     local cache = ngx_factory.new_shared_dict({ public_key = "public-key" })
     local original_set = cache.set
@@ -111,6 +112,10 @@ local function run_exchange(opts)
     })
     function ngx.req.get_post_args()
         return { access_code = "opaque-code" }
+    end
+    function ngx.encode_base64(value)
+        runner.assert.equals("5\0c\0mysql", value)
+        return "NQBjAG15c3Fs"
     end
 
     local http_stub = {
@@ -187,6 +192,7 @@ local function assert_no_guacamole_mappings(cache)
     runner.assert.equals(nil, cache:get("guac_enforcement_exp:dlabs-res-user"))
     runner.assert.equals(nil, cache:get("reservation:jti-1234567890123456"))
     runner.assert.equals(nil, cache:get("lab:jti-1234567890123456"))
+    runner.assert.equals(nil, cache:get("camera_connection:jti-1234567890123456"))
 end
 
 runner.describe("Access-code Guacamole exchange", function()
@@ -206,6 +212,16 @@ runner.describe("Access-code Guacamole exchange", function()
         runner.assert.equals("cache", events[5].kind)
         runner.assert.equals("http", events[7].kind)
         runner.assert.equals("https://gateway.example/auth/access-code/redeem/commit", events[7].url)
+    end)
+
+    runner.it("binds camera access to the signed Guacamole connection before commit", function()
+        local ngx, cache, events = run_exchange({ access_key = "guac:id:5" })
+
+        runner.assert.equals(303, ngx.status)
+        runner.assert.equals("/guacamole/?dlabs_session_exp=1000#/client/NQBjAG15c3Fs", ngx.header.Location)
+        runner.assert.equals("5", cache:get("camera_connection:jti-1234567890123456"))
+        runner.assert.equals("camera_connection:jti-1234567890123456", events[7].key)
+        runner.assert.equals("https://gateway.example/auth/access-code/redeem/commit", events[8].url)
     end)
 
     runner.it("releases the handle without committing when a mapping cannot be stored", function()

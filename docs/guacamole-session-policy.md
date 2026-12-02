@@ -149,6 +149,11 @@ directory fails the FMU request closed.
 
 This policy treats a reservation as a time window rather than a single-use connection attempt.
 
+When [physical laboratory cameras](workflows/physical-lab-cameras.md) are
+configured, the reserved Guacamole page provides a separate WebRTC viewer.
+Its media leases use the signed lab, connection and expiration and the active
+reservation projection. The viewer has no role in desktop session observation.
+
 ### Reservation concurrency contract
 
 The explicit policy is `MULTI_SESSION` within one reservation. The same authorised

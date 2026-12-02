@@ -78,6 +78,73 @@ def test_winrm_trust_put_contract_validates_and_stores_confirmed_certificate(cli
     ]
 
 
+def test_winrm_station_trust_put_refetches_and_stores_only_the_confirmed_certificate(client, monkeypatch):
+    host = _install_host(monkeypatch)
+    certificate = object()
+    metadata = {"fingerprintSha256": "A" * 64, "status": "ready"}
+    trust = {"configured": True, "status": "ready", **metadata}
+    calls = []
+    monkeypatch.setattr(
+        worker,
+        "_fetch_winrm_peer_certificate",
+        lambda value: calls.append(("fetch", value)) or b"peer-certificate",
+        raising=False,
+    )
+    monkeypatch.setattr(worker, "_parse_winrm_certificate_bytes", lambda raw: calls.append(("parse", raw)) or certificate)
+    monkeypatch.setattr(
+        worker,
+        "_validate_winrm_certificate",
+        lambda value, received_host: calls.append(("validate", value, received_host)) or metadata,
+    )
+    monkeypatch.setattr(
+        worker,
+        "_store_winrm_trust_certificate",
+        lambda received_host, value: calls.append(("store", received_host, value)) or trust,
+    )
+    read_upload = Mock(side_effect=AssertionError("station certificate must not come from browser upload"))
+    monkeypatch.setattr(worker, "_read_winrm_certificate_upload", read_upload)
+
+    response = client.put(
+        "/api/hosts/lab-ws-01/winrm-trust/station",
+        json=_put_payload(),
+        headers={"X-Request-ID": "trust-station-put-1"},
+    )
+
+    assert response.status_code == 200
+    assert response.json["saved"] is True
+    assert response.json["trust"] == trust
+    assert calls == [
+        ("fetch", host),
+        ("parse", b"peer-certificate"),
+        ("validate", certificate, host),
+        ("store", host, certificate),
+    ]
+    read_upload.assert_not_called()
+
+
+def test_winrm_station_trust_put_rejects_changed_peer_certificate(client, monkeypatch):
+    _install_host(monkeypatch)
+    store = Mock()
+    monkeypatch.setattr(worker, "_fetch_winrm_peer_certificate", lambda _host: b"certificate", raising=False)
+    monkeypatch.setattr(worker, "_parse_winrm_certificate_bytes", lambda _raw: object())
+    monkeypatch.setattr(
+        worker,
+        "_validate_winrm_certificate",
+        lambda *_args: {"fingerprintSha256": "B" * 64},
+    )
+    monkeypatch.setattr(worker, "_store_winrm_trust_certificate", store)
+
+    response = client.put(
+        "/api/hosts/lab-ws-01/winrm-trust/station",
+        json=_put_payload("A" * 64),
+    )
+
+    assert response.status_code == 422
+    assert response.json["code"] == "WINRM_FINGERPRINT_MISMATCH"
+    assert "B" * 64 not in response.get_data(as_text=True)
+    store.assert_not_called()
+
+
 def test_winrm_trust_put_contract_requires_fingerprint_before_upload(client, monkeypatch):
     _install_host(monkeypatch)
     read_upload = Mock()

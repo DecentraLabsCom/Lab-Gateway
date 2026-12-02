@@ -63,6 +63,8 @@ auth-service/.idea/
 auth-service/keys/
 auth-service/secrets/
 
+/camera-relay/mediamtx.local.yml
+
 # Maven and Java build artifacts (but allow committed JARs in guacamole/)
 *.class
 target/

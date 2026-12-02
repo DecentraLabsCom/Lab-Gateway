@@ -19,6 +19,7 @@ def create_winrm_trust_preview_blueprint(
     trust_error_payload: Callable[[Any, str], Dict[str, Any]],
     trust_http_status: Callable[[str], int],
     internal_error_response: Callable[..., Any],
+    fetch_station_certificate: Optional[Callable[[Dict[str, Any]], bytes]] = None,
 ) -> Blueprint:
     """Create the WinRM trust preview Blueprint with explicit providers."""
     blueprint = Blueprint("winrm_trust_preview", __name__)
@@ -38,6 +39,25 @@ def create_winrm_trust_preview_blueprint(
             trust_http_status=trust_http_status,
             jsonify=jsonify,
             internal_error_response=internal_error_response,
+        )
+
+    @blueprint.post("/api/hosts/<host_name>/winrm-trust/station-preview")
+    def api_preview_station_winrm_trust(host_name: str):
+        return handle_winrm_trust_preview(
+            host_name,
+            find_host=find_host,
+            read_certificate_upload=read_certificate_upload,
+            parse_certificate=parse_certificate,
+            response_metadata=response_metadata,
+            validate_certificate=validate_certificate,
+            request_id=request_id,
+            trust_error_type=trust_error_type,
+            trust_error_payload=trust_error_payload,
+            trust_http_status=trust_http_status,
+            jsonify=jsonify,
+            internal_error_response=internal_error_response,
+            fetch_station_certificate=fetch_station_certificate,
+            from_station=True,
         )
 
     return blueprint

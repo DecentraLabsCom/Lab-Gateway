@@ -79,7 +79,7 @@ runner.describe("Demo browser handoff", function()
         })
 
         runner.assert.equals(303, ngx._redirect.status)
-        runner.assert.equals("/guacamole/", ngx._redirect.uri)
+        runner.assert.equals("/guacamole/?dlabs_session_exp=700", ngx._redirect.uri)
         runner.assert.truthy(ngx.header["Set-Cookie"]:match("^DEMO_JTI=" .. string.rep("61", 32)))
         runner.assert.truthy(ngx.header["Set-Cookie"]:match("Max%-Age=600"))
         runner.assert.equals("demo", ngx.shared.cache:get("demo_session:" .. string.rep("61", 32)))

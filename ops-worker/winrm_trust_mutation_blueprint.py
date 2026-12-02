@@ -31,12 +31,12 @@ def create_winrm_trust_mutation_blueprint(
     fingerprint_mismatch_message: str,
     trust_ref_mismatch_message: str,
     internal_error_response: Callable[..., Any],
+    fetch_station_certificate: Optional[Callable[[Dict[str, Any]], bytes]] = None,
 ) -> Blueprint:
     """Create the WinRM trust mutation Blueprint with explicit providers."""
     blueprint = Blueprint("winrm_trust_mutation", __name__)
 
-    @blueprint.put("/api/hosts/<host_name>/winrm-trust")
-    def api_save_winrm_trust(host_name: str):
+    def save_winrm_trust(host_name: str, *, from_station: bool = False):
         headers: Headers = request.headers
         return handle_winrm_trust_put(
             host_name,
@@ -61,7 +61,17 @@ def create_winrm_trust_mutation_blueprint(
             trust_ref_mismatch_message=trust_ref_mismatch_message,
             jsonify=jsonify,
             internal_error_response=internal_error_response,
+            fetch_station_certificate=fetch_station_certificate,
+            from_station=from_station,
         )
+
+    @blueprint.put("/api/hosts/<host_name>/winrm-trust")
+    def api_save_winrm_trust(host_name: str):
+        return save_winrm_trust(host_name)
+
+    @blueprint.put("/api/hosts/<host_name>/winrm-trust/station")
+    def api_save_station_winrm_trust(host_name: str):
+        return save_winrm_trust(host_name, from_station=True)
 
     @blueprint.delete("/api/hosts/<host_name>/winrm-trust")
     def api_delete_winrm_trust(host_name: str):

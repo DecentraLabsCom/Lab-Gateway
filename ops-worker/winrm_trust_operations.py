@@ -121,9 +121,10 @@ def delete_trust_certificate(
 
 
 def trust_http_status(code: str) -> int:
-    if code == "WINRM_TRUST_STORAGE_UNAVAILABLE":
+    if code in {"WINRM_TRUST_STORAGE_UNAVAILABLE", "WINRM_CERTIFICATE_FETCH_FAILED"}:
         return 503
     if code in {
+        "WINRM_CERTIFICATE_FETCH_UNSUPPORTED",
         "WINRM_CERTIFICATE_HOST_MISMATCH",
         "WINRM_CERTIFICATE_EXPIRED",
         "WINRM_CERTIFICATE_NOT_YET_VALID",

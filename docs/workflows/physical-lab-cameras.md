@@ -1,0 +1,144 @@
+# Physical laboratory cameras
+
+Lab Gateway can deliver live camera video alongside a reserved Guacamole
+desktop. The user opens the same desktop from Marketplace. If the Gateway
+has assigned cameras to that laboratory, a collapsed **Cameras** control
+appears over the desktop. Open the control and select one or more cameras.
+Drag the top handle to move it or the bottom corner to resize it. Both
+handles also accept the arrow keys when focused. Collapsing the panel closes
+its streams. An unavailable camera leaves the desktop usable.
+
+```mermaid
+flowchart LR
+    Browser -->|Desktop| Guacamole -->|RDP, VNC or SSH| Station
+    Browser -->|HTTPS signaling| OpenResty --> CameraRelay[Camera relay]
+    Browser ---|WebRTC video| CameraRelay
+    OpenResty -->|Reservation status| Ops[Ops Worker]
+    IP[IP camera] -->|RTSP| CameraRelay
+    IsolatedIP[IP camera on a private subnet] -->|RTSP| StationCamera[Camera service on Lab Station]
+    USB[USB camera] --> StationCamera
+    StationCamera -->|Private RTSP| CameraRelay
+```
+
+The optional `cameras` Compose profile belongs to the access Gateway that
+serves the lab's `accessURI`. It works in Full or Lite mode. In Lite mode,
+Lab Manager needs the Gateway's scoped lab-admin configuration and Ops
+Worker needs the reservation projection from the issuer. Configure the
+camera assignments on each access Gateway.
+
+## Configure the relay
+
+1. Copy `camera-relay/mediamtx.example.yml` to the ignored file
+   `camera-relay/mediamtx.local.yml`. Restrict access to the account that
+   runs the Gateway. On Linux, match `HOST_UID` and `HOST_GID` and use
+   owner-only file permissions. An alternate file can be selected with
+   `CAMERA_RELAY_CONFIG`.
+2. Add a path `cam-<id>-low` for each IP camera reachable directly from the
+   Gateway. Add `cam-<id>-high` when it has a second quality profile. Use
+   lowercase letters, digits and hyphens in the ID, and keep direct source
+   URLs in this local file. USB and Station-relayed sources are registered
+   from Lab Manager and do not need a static path here.
+3. Use H.264 with 8-bit 4:2:0 and zero B-frames for broad browser support.
+   Configure each source for video only. Good starting profiles are
+   640 × 360 at 8–12 fps and 250–400 kbit/s for `low`, and 1280 × 720 at
+   15–20 fps and 800–1500 kbit/s for `high`. Measure at the site and adjust
+   for the detail needed to read the instrument.
+4. Set `CAMERA_RELAY_BIND_ADDRESS` to the interface that accepts UDP 8189
+   and `CAMERA_RELAY_PUBLIC_HOSTS` to the comma-separated hostnames or IPs
+   that viewers can reach. Forward UDP 8189 through the site's firewall or
+   NAT if required. With an HTTPS-only reverse proxy or restricted client
+   networks, configure reachable TURN in `webrtcICEServers2`, using short-lived
+   credentials such as MediaMTX's `AUTH_SECRET` mode. Keep MediaMTX's HTTP
+   control API and WHEP listener bound to loopback inside the container.
+5. From the Gateway directory, enable the profile and rebuild the Gateway
+   to install the signaling routes.
+
+   ```sh
+   docker compose --profile cameras up -d --build openresty ops-worker camera-relay
+   ```
+
+6. In **Lab Manager → Cameras**, select the physical laboratory, choose
+   configured Gateway sources to link directly reachable IP cameras. The
+   **Lab Station cameras** list is loaded through the Station's configured
+   remote management transport; set a display label and click **Import and
+   assign** to transfer and link a camera in one step. To unlink a camera,
+   select **Remove**. Assignments live in the `camera-assignments` Compose
+   volume. Reassign them in Lab Manager if the Guacamole connection ID changes.
+
+### Cameras managed by Lab Station
+
+Use `camera devices` and `camera configure` for USB. For an IP camera on a
+subnet that the Gateway cannot reach, use `camera configure-ip` on a Station
+that can reach the camera. The station pulls the selected RTSP profile on
+demand and serves it to the Gateway over the station's Gateway-facing
+address. The source URL and credentials for the camera remain on the station.
+Keep the station-to-Gateway hop on a private lab network or VPN.
+
+The station generates `gateway-source.yml` with entries for `cam-<id>-low` and,
+for IP cameras with two configured profiles, `cam-<id>-high`. Keep the Station
+mapped to the physical lab in Operations and establish its WinRM HTTPS or SSH
+management connection. In Lab Manager, select that lab; its configured Station
+cameras appear automatically. Click **Import and assign** to read the generated
+block remotely, register its on-demand RTSP paths in the Gateway relay, and
+assign it to the selected lab. The source credential moves directly from the
+Station through Ops Worker to the relay and is never sent to the browser.
+Re-import after changing Station profiles to update them. Each profile pair is
+listed as one camera. The station relays IP profiles without transcoding.
+Managed USB capture provides one tunable profile per camera. See the
+[Windows setup](https://github.com/DecentraLabsCom/Lab-Station/blob/main/docs/usb-cameras.md)
+or [Linux setup](https://github.com/DecentraLabsCom/Lab-Station-Linux/blob/main/docs/usb-cameras.md)
+for dependencies and commands.
+
+On an already configured Gateway, recreate the camera relay after updating
+its local configuration file.
+
+```sh
+docker compose --profile cameras up -d --force-recreate camera-relay
+```
+
+Older Station builds can use a separate MediaMTX service with its
+[`runOnDemand` hook](https://mediamtx.org/docs/features/on-demand-publishing)
+and [FFmpeg webcam input](https://mediamtx.org/docs/publish/generic-webcams).
+The Gateway pulls the private RTSP URL in either case. Close an application
+preview that transmits through RDP or holds the device exclusively.
+
+## Playback and resource limits
+
+- The browser starts on `low`. If `high` is available, sustained healthy
+  reception allows a switch. Packet loss, round-trip time, discarded frames
+  and freezes can independently trigger a downgrade. High Gateway load or
+  CPU pressure in the relay caps the session at `low`. Profile switches open
+  a new WebRTC connection and may briefly interrupt the image.
+- The relay forwards the configured profiles without transcoding. The source
+  controls frame rate, resolution, bit depth and bitrate. The low and high
+  settings can therefore be tuned independently of the Gateway. The relay has
+  its own CPU and memory limits. The desktop and video still share the site's
+  uplink and the viewer's access link.
+- OpenResty authorizes signaling using the same reserved lab session and its
+  signed laboratory and Guacamole connection. Each viewer lease is limited
+  to 24 seconds without renewal and expires at the signed reservation end.
+  Establishing or renewing video checks the current reservation projection,
+  with successful checks cached for five seconds. The media process terminates
+  expired peers even when the browser disappears. After cancellation appears
+  in the projection, the last renewal can keep a peer alive for up to 29 seconds.
+  Video creates no additional
+  desktop session or billing event.
+- The service supports up to six assigned cameras per laboratory, eight
+  concurrent video peers per browser reservation session and 48 per Gateway.
+  Direct IP camera URLs stay in the local relay configuration. Imported
+  Station source credentials are stored in the relay's protected
+  `camera-assignments` volume; IP camera credentials themselves stay on the
+  Station. MediaMTX opens the RTSP pulls on demand.
+
+## Verify a deployment
+
+Open a test reservation and check the same desktop operation with all cameras
+folded, one camera open and multiple cameras open. Confirm playback from a
+separate network, including a TURN-only test if your users need it. Apply a
+representative bandwidth limit and compare input-to-display latency in
+Guacamole and the camera's decoded FPS and freezes. Verify that closing the
+panel stops media, the controls stay reachable after moving and resizing,
+and the stream ends at reservation expiry, cancellation or unassignment.
+
+- [MediaMTX WebRTC connectivity](https://mediamtx.org/docs/features/webrtc-specific-features)
+- [MediaMTX webcam capture](https://mediamtx.org/docs/publish/generic-webcams)

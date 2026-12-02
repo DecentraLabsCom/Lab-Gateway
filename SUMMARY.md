@@ -27,6 +27,7 @@ table of contents.
 - [Lab Manager: Labs and Operations](docs/workflows/lab-manager-labs-and-operations.md)
 - [Lab Manager: Notifications](docs/workflows/lab-manager-notifications.md)
 - [Lab Manager: Energy operations](docs/workflows/lab-manager-energy-operations.md)
+- [Physical laboratory cameras](docs/workflows/physical-lab-cameras.md)
 - [Guacamole connections](docs/configuring-lab-connections/guacamole-connections.md)
 - [Guacamole session policy](docs/guacamole-session-policy.md)
 - [Logging configuration](LOGGING.md)

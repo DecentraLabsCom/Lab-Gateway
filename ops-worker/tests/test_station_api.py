@@ -72,6 +72,21 @@ def test_station_command_calls_transport_and_returns_generated_request_id(statio
     assert response.json["id"]
 
 
+def test_generic_station_command_api_cannot_return_camera_source_credentials(station_api):
+    client, handlers = station_api
+    calls = []
+    handlers["run_station_command"] = lambda *args, **kwargs: calls.append((args, kwargs))
+
+    response = client.post(
+        "/api/station/command",
+        json={"host": "linux-1", "command": "camera", "args": ["export", "workbench"]},
+    )
+
+    assert response.status_code == 403
+    assert response.json["code"] == "CAMERA_SOURCE_READ_RESTRICTED"
+    assert calls == []
+
+
 @pytest.mark.parametrize("payload", [None, [], "not-json"])
 def test_station_command_requires_a_json_object(station_api, payload):
     client, _ = station_api

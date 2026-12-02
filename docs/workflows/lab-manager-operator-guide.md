@@ -12,9 +12,10 @@ order therefore matters.
 | 1 | `Labs` | Publish, edit, and maintain physical laboratories or FMU simulations. | `blockchain-services` through `/lab-admin/**`; local discovery through Ops Worker. |
 | 2 | `Operations` | Monitor stations, heartbeat, reservations, and timelines. | Ops Worker through `/ops/**`; cancellation through `/lab-admin/**`. |
 | 3 | `Energy` | Manage credentials, controllers, outlets, policies, and power tests. | Ops Worker through `/ops/api/power/**`. |
-| 4 | `Income` (Lite only) | Read income totals for this Gateway and its labs. | Provider backend through the Gateway-scoped `/lab-admin/billing/provider-income` route. |
-| 5 | `Digital Twins` | Synchronize an FMU or physical laboratory with AAS, import a prepared AASX, or link an external shell. | `fmu-runner`, Ops Worker, and BaSyx through `/aas-admin/**`. |
-| 6 | `Notifications` | Configure and test email/ICS delivery for this Gateway's labs. | Provider backend through the Gateway-scoped `/lab-admin/notifications/**` routes. |
+| 4 | `Cameras` | Assign configured camera feeds to physical laboratories. | Optional local camera relay through `/ops/cameras/**`. |
+| 5 | `Income` (Lite only) | Read income totals for this Gateway and its labs. | Provider backend through the Gateway-scoped `/lab-admin/billing/provider-income` route. |
+| 6 | `Digital Twins` | Synchronize an FMU or physical laboratory with AAS, import a prepared AASX, or link an external shell. | `fmu-runner`, Ops Worker, and BaSyx through `/aas-admin/**`. |
+| 7 | `Notifications` | Configure and test email/ICS delivery for this Gateway's labs. | Provider backend through the Gateway-scoped `/lab-admin/notifications/**` routes. |
 
 The tabs are declared in [Lab Manager](../../web/lab-manager/index.html) and
 grouped dynamically by [lab-manager-tabs.js](../../web/assets/js/lab-manager-tabs.js).
@@ -33,6 +34,7 @@ or an allowed private CIDR.
 | `Labs` | Available when the local backend runs in `provider-consumer` mode. | Available only when `LAB_ADMIN_BACKEND_URL`, `LAB_ADMIN_BACKEND_TOKEN`, and its header are configured. |
 | `Operations` | Uses the local Ops Worker and stations. | Uses the Lite Gateway's local Ops Worker and stations. |
 | `Energy` | Uses controllers local to the Gateway. | Uses controllers local to the Lite Gateway. |
+| `Cameras` | Uses the optional camera relay on this Gateway. | Uses the optional camera relay on this Lite Gateway and its scoped lab catalog. |
 | `Income` | Hidden. | Read-only report for the authenticated Gateway's department and labs. |
 | `Digital Twins` | Available when AAS/FMUs are configured. | Disabled by the UI and blocked by the backend. |
 | `Notifications` | Available when the local backend runs in `provider-consumer` mode. | Available when the configured provider backend runs in `provider-consumer` mode and the Lite has a mapped backend credential. |
@@ -173,6 +175,7 @@ The detailed configuration, secrets, and persistence rules are in
 
 - [Labs and Operations](lab-manager-labs-and-operations.md)
 - [Energy](lab-manager-energy-operations.md)
+- [Physical laboratory cameras](physical-lab-cameras.md)
 - [Notifications](lab-manager-notifications.md)
 - [Deployment architectures](../deployment-architectures.md)
 - [AAS support](../aas-support.md)

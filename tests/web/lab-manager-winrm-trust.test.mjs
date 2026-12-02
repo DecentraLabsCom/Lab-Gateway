@@ -106,3 +106,37 @@ test('saves and removes WinRM trust with the existing multipart and DELETE contr
     'remove-finished',
   ]);
 });
+
+test('previews and saves the Station certificate without uploading it through the browser', async () => {
+  const module = loadModule();
+  const requests = [];
+  const events = [];
+  const controller = module.createController({
+    fetchImpl: async (url, options = {}) => {
+      requests.push({ url, options });
+      return response({
+        preview: { status: 'ready', fingerprintSha256: 'C'.repeat(64), trustRef: 'station-7' },
+      });
+    },
+    formDataCtor: FakeFormData,
+    callbacks: {
+      onReady: preview => events.push(['ready', preview.valid]),
+      onSaved: host => events.push(['saved', host]),
+      onPreviewFinished: () => events.push('preview-finished'),
+    },
+  });
+  const preview = await controller.previewFromStation('station-7');
+  assert.equal(await controller.saveFromStation('station-7', preview), true);
+
+  assert.equal(requests[0].url, '/ops/api/hosts/station-7/winrm-trust/station-preview');
+  assert.equal(requests[0].options.method, 'POST');
+  assert.equal(requests[0].options.body, undefined);
+  assert.equal(requests[1].url, '/ops/api/hosts/station-7/winrm-trust/station');
+  assert.equal(requests[1].options.method, 'PUT');
+  assert.deepEqual(JSON.parse(requests[1].options.body), {
+    fingerprintSha256: 'C'.repeat(64),
+    source: 'station',
+    trustRef: 'station-7',
+  });
+  assert.deepEqual(events, [['ready', true], 'preview-finished', ['saved', 'station-7']]);
+});

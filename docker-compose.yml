@@ -351,9 +351,46 @@ services:
       - gateway_guacamole
       - guacd_net
       - ops_control
+      - camera_signaling
       - fmu_edge
       - fmu_local_edge
       - fmu_aas
+
+  camera-relay:
+    profiles: ["cameras"]
+    build:
+      context: ./camera-relay
+      args:
+        CAMERA_UID: ${HOST_UID:-1000}
+        CAMERA_GID: ${HOST_GID:-1000}
+    environment:
+      MTX_WEBRTCADDITIONALHOSTS: ${CAMERA_RELAY_PUBLIC_HOSTS:-${SERVER_NAME:-localhost}}
+    ports:
+      - "${CAMERA_RELAY_BIND_ADDRESS:-127.0.0.1}:8189:8189/udp"
+    volumes:
+      - type: bind
+        source: ${CAMERA_RELAY_CONFIG:-./camera-relay/mediamtx.local.yml}
+        target: /etc/cameras/mediamtx.yml
+        read_only: true
+        bind:
+          create_host_path: false
+      - camera-assignments:/state
+    secrets:
+      - ops_internal_auth_token
+    read_only: true
+    tmpfs:
+      - /tmp:size=16M,mode=1777
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 6s
+    mem_limit: 256m
+    cpus: 1.0
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      - camera_signaling
+      - camera_media
+      - camera_control
 
   cloudflared:
     image: cloudflare/cloudflared:2024.11.0
@@ -724,6 +761,7 @@ services:
       - LAB_CATALOG_CACHE_SECONDS=${LAB_CATALOG_CACHE_SECONDS:-15}
       - OPS_INTERNAL_AUTH_TOKEN_FILE=/run/secrets/ops_internal_auth_token
       - OPS_INTERNAL_AUTH_HEADER=${OPS_INTERNAL_AUTH_HEADER:-X-Ops-Internal-Token}
+      - CAMERA_RELAY_URL=${CAMERA_RELAY_URL:-http://camera-relay:8080}
       - GUACAMOLE_PROVISIONER_TOKEN_FILE=/run/secrets/guacamole_provisioner_token
       - GUACAMOLE_PROVISIONER_TOKEN_HEADER=${GUACAMOLE_PROVISIONER_TOKEN_HEADER:-X-Guacamole-Provisioner-Token}
       - RESERVATION_PROJECTION_URL=${RESERVATION_PROJECTION_URL:-}
@@ -836,6 +874,7 @@ services:
       - ops_guacamole
       - fmu_aas_ops
       - fmu_status
+      - camera_control
 
   # FMU Runner - FMI Co-Simulation execution service
   fmu-runner:
@@ -1279,6 +1318,14 @@ networks:
   ops_control:
     driver: bridge
     internal: true
+  camera_signaling:
+    driver: bridge
+    internal: true
+  camera_control:
+    driver: bridge
+    internal: true
+  camera_media:
+    driver: bridge
   ops_backend:
     driver: bridge
   ops_guacamole:
@@ -1326,6 +1373,7 @@ networks:
 
 volumes:
   mysql_data:
+  camera-assignments:
   fmu-history:
   fmu-local-history:
   fmu-digital-twin-assets:

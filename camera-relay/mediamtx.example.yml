@@ -1,0 +1,42 @@
+# Copy to mediamtx.local.yml and set the RTSP source of each profile.
+logLevel: warn
+readTimeout: 5s
+writeTimeout: 5s
+
+authMethod: internal
+authInternalUsers:
+  - user: any
+    ips: [127.0.0.1]
+    permissions:
+      - action: api
+      - action: read
+        path: '~^cam-[a-z0-9][a-z0-9-]{0,47}-(low|high)$'
+
+api: true
+apiAddress: 127.0.0.1:9997
+rtsp: false
+rtmp: false
+hls: false
+srt: false
+moq: false
+webrtc: true
+webrtcAddress: 127.0.0.1:8889
+webrtcLocalUDPAddress: :8189
+webrtcIPsFromInterfaces: false
+# Set CAMERA_RELAY_PUBLIC_HOSTS in the Gateway .env. If UDP is not reachable,
+# configure a TURN server with short-lived credentials here.
+webrtcICEServers2: []
+
+pathDefaults:
+  sourceOnDemand: true
+  sourceOnDemandStartTimeout: 5s
+  sourceOnDemandCloseAfter: 3s
+  rtspTransport: tcp
+
+paths: {}
+# Example paths for an IP camera or a USB capture publisher in the lab LAN:
+# paths:
+#   cam-workbench-low:
+#     source: rtsps://camera-user:password@camera.example.internal/live/substream
+#   cam-workbench-high:
+#     source: rtsps://camera-user:password@camera.example.internal/live/main

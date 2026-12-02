@@ -339,7 +339,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt -r requirements-dev.txt
 
-      - name: Run Ops Worker tests
+      - name: Run Ops Worker and camera relay tests
         id: run_ops_worker_tests
         continue-on-error: true
         working-directory: ops-worker
@@ -347,7 +347,7 @@ jobs:
           GUACAMOLE_MARIADB_TEST_URL: mysql+pymysql://root:test-root-password@127.0.0.1:3306/guacamole_test
         run: |
           set -euo pipefail
-          python -m pytest tests \
+          python -m pytest tests ../camera-relay/tests \
             --cov=worker \
             --cov=ops_aas_generator \
             --cov=rotate_secrets \
@@ -360,6 +360,8 @@ jobs:
             --cov=station_transport \
             --cov=station_transport_factory \
             --cov=transports.ssh \
+            --cov=camera_access_blueprint \
+            --cov=camera_relay \
             --cov-report=term-missing \
             --cov-report=xml:coverage.xml \
             --junitxml=pytest-results.xml \

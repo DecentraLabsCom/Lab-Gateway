@@ -4,6 +4,9 @@ import worker
 EXPECTED_ROUTE_METHODS = {
     "/aas-admin/lab/<lab_id>/sync": {"POST"},
     "/api/demo/end": {"POST"},
+    "/api/camera-reservation": {"GET"},
+    "/api/camera-station/labs/<lab_id>/<connection_id>/sources": {"GET"},
+    "/api/camera-station/labs/<lab_id>/<connection_id>/cameras/<camera_id>/import": {"POST"},
     "/api/demo/event": {"POST"},
     "/api/demo/start": {"POST"},
     "/api/heartbeat/poll": {"POST"},
@@ -18,6 +21,8 @@ EXPECTED_ROUTE_METHODS = {
     "/api/hosts/<host_name>": {"PATCH"},
     "/api/hosts/<host_name>/winrm-trust": {"DELETE", "GET", "PUT"},
     "/api/hosts/<host_name>/winrm-trust/preview": {"POST"},
+    "/api/hosts/<host_name>/winrm-trust/station": {"PUT"},
+    "/api/hosts/<host_name>/winrm-trust/station-preview": {"POST"},
     "/api/hosts/discover": {"POST"},
     "/api/hosts/local-mode": {"POST"},
     "/api/hosts/provision": {"POST"},

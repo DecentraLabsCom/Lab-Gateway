@@ -209,6 +209,7 @@ end
 -- Preserve the existing clean URL hand-off while opening that exact connection
 -- directly in Guacamole instead of landing on the connection list.
 local redirect_path = path
+local camera_connection_id
 if resource_type == "lab" and type(claims.accessKey) == "string" then
     local connection_id = claims.accessKey:match("^guac:id:([1-9]%d*)$")
     local numeric_connection_id = connection_id and tonumber(connection_id)
@@ -219,6 +220,7 @@ if resource_type == "lab" and type(claims.accessKey) == "string" then
             base_path = "/guacamole"
         end
         if base_path == "/guacamole" then
+            camera_connection_id = connection_id
             local client_identifier = ngx.encode_base64(connection_id .. "\0c\0mysql")
                 :gsub("%+", "-")
                 :gsub("/", "_")
@@ -270,13 +272,21 @@ if resource_type == "fmu" then
     ngx.status = 204
     return ngx.exit(204)
 end
-local mapping_state, mapping_error = access_session_mapping.persist(ngx, cache, {
+local mapping_entries = {
     { key = "username:" .. jti, value = username_lower, ttl = remaining_lifetime },
     { key = "exp:" .. username_lower, value = exp, ttl = remaining_lifetime },
     { key = "guac_enforcement_exp:" .. username_lower, value = exp, ttl = enforcement_lifetime },
     { key = "reservation:" .. jti, value = claims.reservationKey, ttl = remaining_lifetime },
     { key = "lab:" .. jti, value = tostring(claims.labId), ttl = remaining_lifetime }
-})
+}
+if camera_connection_id then
+    mapping_entries[#mapping_entries + 1] = {
+        key = "camera_connection:" .. jti,
+        value = camera_connection_id,
+        ttl = remaining_lifetime,
+    }
+end
+local mapping_state, mapping_error = access_session_mapping.persist(ngx, cache, mapping_entries)
 if not mapping_state then
     ngx.log(ngx.ERR, "Guacamole access mapping failed: " .. tostring(mapping_error))
     return local_fail(503, "Access session unavailable")

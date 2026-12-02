@@ -133,6 +133,10 @@ class StationTransportRuntime:
         )
         # Keep the historical snake_case fields while lifecycle consumers migrate.
         normalized.update({"exit_code": normalized["exitCode"], "duration_ms": normalized["durationMs"]})
+        if command == "camera":
+            normalized["message"] = (
+                "Station camera inventory read" if args == ["catalog"] else "Station camera source exported"
+            )
         return normalized
 
     def _require_winrm_lease_dispatcher(self, host: Mapping[str, Any]) -> None:

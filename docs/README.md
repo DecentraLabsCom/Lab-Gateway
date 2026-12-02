@@ -95,6 +95,8 @@ For the complete design and trust requirements, read
   reservation email settings.
 - Use [Energy operations](workflows/lab-manager-energy-operations.md) for
   controllers, credentials, outlets, policies, and power tests.
+- Use [Physical laboratory cameras](workflows/physical-lab-cameras.md) to
+  deliver optional WebRTC video and assign cameras to physical laboratories.
 
 ### Integrate an institutional access flow
 

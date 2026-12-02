@@ -181,6 +181,13 @@ def validate_station_command(command: str, args: List[str]) -> None:
         allowed = len(args) == 1 and args[0] in {"status", "start", "stop", "restart"}
     elif command == "artifact.read":
         allowed = len(args) == 1 and args[0] in {"heartbeat", "status", "session-events"}
+    elif command == "camera":
+        allowed = (
+            len(args) == 1 and args[0] == "catalog"
+            or len(args) == 2 and args[0] == "export"
+            and isinstance(args[1], str)
+            and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", args[1]) is not None
+        )
     else:
         allowed = False
     if not allowed:

@@ -1,0 +1,359 @@
+import { cameraStats, qualityOf } from './guacamole-camera-quality.js';
+
+const root = '/guacamole/cameras/';
+const requestHeader = { 'X-Camera-Request': '1' };
+
+function node(tag, text, className) {
+    const element = document.createElement(tag);
+    if (text) element.textContent = text;
+    if (className) element.className = className;
+    return element;
+}
+
+function collectCandidates(peer) {
+    if (peer.iceGatheringState === 'complete') return Promise.resolve();
+    return new Promise(resolve => {
+        const done = () => {
+            clearTimeout(timer);
+            peer.removeEventListener('icegatheringstatechange', ready);
+            resolve();
+        };
+        const ready = () => {
+            if (peer.iceGatheringState === 'complete') done();
+        };
+        const timer = setTimeout(done, 4000);
+        peer.addEventListener('icegatheringstatechange', ready);
+    });
+}
+
+class CameraFeed {
+    constructor(camera, maxProfile) {
+        this.camera = camera;
+        this.maxProfile = maxProfile;
+        this.current = null;
+        this.upgradeAfter = 0;
+        this.details = node('details');
+        this.video = node('video');
+        this.video.muted = true;
+        this.video.autoplay = true;
+        this.video.playsInline = true;
+        this.status = node('span');
+        this.status.setAttribute('role', 'status');
+        this.retry = node('button', 'Retry');
+        this.retry.type = 'button';
+        this.retry.hidden = true;
+        this.retry.addEventListener('click', () => this.start('low'));
+        this.details.append(node('summary', camera.label), this.video, this.status, this.retry);
+        this.details.addEventListener('toggle', () => {
+            if (this.details.open && !this.details.closest('[hidden]') && !document.hidden) this.start('low');
+            else this.stop();
+        });
+    }
+
+    stop() {
+        const state = this.current;
+        this.current = null;
+        if (!state) return;
+        clearTimeout(state.timer);
+        clearTimeout(state.connectTimer);
+        state.peer?.close();
+        this.video.srcObject = null;
+        if (state.location) this.release(state.location);
+    }
+
+    release(location) {
+        fetch(location, { method: 'DELETE', headers: requestHeader, keepalive: true }).catch(() => {});
+    }
+
+    async start(profile) {
+        this.stop();
+        this.retry.hidden = true;
+        this.video.hidden = true;
+        if (!this.camera.profiles.includes(profile)) {
+            this.status.textContent = 'Camera unavailable';
+            return;
+        }
+        this.status.textContent = 'Connecting…';
+        const state = { profile, goodSamples: 0 };
+        this.current = state;
+        const endpoint = `${root}feeds/${this.camera.id}/${profile}`;
+        try {
+            const options = await fetch(endpoint, { signal: AbortSignal.timeout(10000) });
+            if (!options.ok) throw new Error('Camera unavailable');
+            const configuration = await options.json();
+            if (this.current !== state) return;
+            const peer = new RTCPeerConnection(configuration);
+            state.peer = peer;
+            peer.addTransceiver('video', { direction: 'recvonly' });
+            peer.addEventListener('track', event => {
+                if (this.current !== state) return;
+                this.video.srcObject = new MediaStream([event.track]);
+                this.video.hidden = false;
+            });
+            peer.addEventListener('connectionstatechange', () => {
+                if (this.current !== state) return;
+                if (peer.connectionState === 'connected') {
+                    clearTimeout(state.connectTimer);
+                    this.status.textContent = '';
+                }
+                if (peer.connectionState === 'failed') this.failed(state);
+            });
+            await peer.setLocalDescription(await peer.createOffer());
+            await collectCandidates(peer);
+            if (this.current !== state) return;
+            const response = await fetch(endpoint, {
+                method: 'POST',
+                headers: { ...requestHeader, 'Content-Type': 'application/sdp' },
+                body: peer.localDescription.sdp,
+                signal: AbortSignal.timeout(12000),
+            });
+            const location = response.headers.get('Location');
+            if (response.status !== 201 || !/^\/guacamole\/cameras\/peers\/[a-f0-9]{32}$/.test(location || '')) {
+                throw new Error('Camera unavailable');
+            }
+            if (this.current !== state) {
+                this.release(location);
+                return;
+            }
+            state.location = location;
+            state.connectTimer = setTimeout(() => this.failed(state), 8000);
+            await peer.setRemoteDescription({ type: 'answer', sdp: await response.text() });
+            this.schedule(state);
+        } catch {
+            this.failed(state);
+        }
+    }
+
+    failed(state) {
+        if (this.current !== state) return;
+        if (state.profile === 'high') {
+            this.upgradeAfter = Date.now() + 45000;
+            void this.start('low');
+            return;
+        }
+        this.stop();
+        this.video.hidden = true;
+        this.status.textContent = 'Camera unavailable';
+        this.retry.hidden = false;
+    }
+
+    schedule(state) {
+        if (this.current === state) state.timer = setTimeout(() => this.renew(state), 4500);
+    }
+
+    async renew(state) {
+        let response;
+        try {
+            response = await fetch(state.location, {
+                method: 'POST', headers: requestHeader, signal: AbortSignal.timeout(4500),
+            });
+            if (this.current !== state) return;
+            if (!response.ok) {
+                this.stop();
+                this.video.hidden = true;
+                this.status.textContent = 'Camera unavailable';
+                this.retry.hidden = [401, 403, 404].includes(response.status);
+                return;
+            }
+            this.maxProfile = (await response.json()).maxProfile;
+        } catch {
+            this.schedule(state);
+            return;
+        }
+        let current;
+        try {
+            current = cameraStats(await state.peer.getStats());
+        } catch {
+            this.schedule(state);
+            return;
+        }
+        if (this.current !== state) return;
+        const quality = qualityOf(state.stats, current);
+        state.stats = current;
+        if (state.profile === 'high' && (this.maxProfile === 'low' || quality === 'poor')) {
+            this.upgradeAfter = Date.now() + 45000;
+            void this.start('low');
+            return;
+        }
+        state.goodSamples = quality === 'good' ? state.goodSamples + 1 : 0;
+        if (state.profile === 'low' && this.maxProfile === 'high' && this.camera.profiles.includes('high')
+            && state.goodSamples >= 4 && Date.now() >= this.upgradeAfter) {
+            void this.start('high');
+            return;
+        }
+        this.schedule(state);
+    }
+}
+
+function cameraPanel(cameras, maxProfile) {
+    const panel = node('aside', '', 'dlabs-camera-panel');
+    panel.setAttribute('aria-label', 'Laboratory cameras');
+    const header = node('div', '', 'dlabs-camera-header');
+    const move = node('button', '⠿', 'dlabs-camera-handle');
+    move.type = 'button';
+    move.title = 'Move camera panel';
+    move.setAttribute('aria-label', move.title);
+    const toggle = node('button', 'Cameras');
+    toggle.type = 'button';
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.setAttribute('aria-controls', 'dlabs-camera-content');
+    header.append(move, toggle);
+
+    const content = node('div', '', 'dlabs-camera-content');
+    content.id = 'dlabs-camera-content';
+    content.hidden = true;
+    const feeds = cameras.map(camera => new CameraFeed(camera, maxProfile));
+    content.append(...feeds.map(feed => feed.details));
+    const resize = node('button', '↘', 'dlabs-camera-handle dlabs-camera-resize');
+    resize.type = 'button';
+    resize.title = 'Resize camera panel';
+    resize.setAttribute('aria-label', resize.title);
+    resize.hidden = true;
+    panel.append(header, content, resize);
+    const keyboardActions = new Map();
+    const cameraKeys = new Set();
+
+    function clamp() {
+        const rectangle = panel.getBoundingClientRect();
+        panel.style.left = `${Math.max(0, Math.min(rectangle.left, innerWidth - rectangle.width))}px`;
+        panel.style.top = `${Math.max(0, Math.min(rectangle.top, innerHeight - rectangle.height))}px`;
+        panel.style.right = 'auto';
+    }
+
+    function gesture(handle, apply) {
+        let start;
+        handle.addEventListener('pointerdown', event => {
+            if (event.button !== 0) return;
+            start = { x: event.clientX, y: event.clientY, bounds: panel.getBoundingClientRect(), height: content.clientHeight };
+            handle.setPointerCapture(event.pointerId);
+        });
+        handle.addEventListener('pointermove', event => {
+            if (start && handle.hasPointerCapture(event.pointerId)) {
+                apply(start.bounds, event.clientX - start.x, event.clientY - start.y, start.height);
+            }
+        });
+        handle.addEventListener('lostpointercapture', () => { start = null; });
+        keyboardActions.set(handle, event => {
+            const delta = { ArrowLeft: [-12, 0], ArrowRight: [12, 0], ArrowUp: [0, -12], ArrowDown: [0, 12] }[event.key];
+            if (!delta) return;
+            event.preventDefault();
+            apply(panel.getBoundingClientRect(), ...delta, content.clientHeight);
+        });
+    }
+
+    function keepCameraKeysLocal(event) {
+        const key = event.code || event.key;
+        if (event.type === 'keyup') {
+            // Release keys that were pressed in the remote desktop even if
+            // the user has since focused the camera controls.
+            if (cameraKeys.delete(key)) event.stopPropagation();
+            return;
+        }
+        if (!(event.target instanceof Node) || !panel.contains(event.target)) return;
+        if (event.type === 'keydown') {
+            if (!event.repeat) cameraKeys.add(key);
+            keyboardActions.get(event.target)?.(event);
+        }
+        event.stopPropagation();
+    }
+
+    gesture(move, (rectangle, dx, dy) => {
+        panel.style.left = `${rectangle.left + dx}px`;
+        panel.style.top = `${rectangle.top + dy}px`;
+        clamp();
+    });
+    let panelWidth = 340;
+    let panelHeight = 340;
+    function sizePanel() {
+        panel.style.width = content.hidden ? '' : `${Math.min(innerWidth, panelWidth)}px`;
+        content.style.height = `${Math.min(Math.max(80, innerHeight - 80), panelHeight)}px`;
+        clamp();
+    }
+    gesture(resize, (rectangle, dx, dy, height) => {
+        panelWidth = Math.max(200, Math.min(innerWidth - rectangle.left, rectangle.width + dx));
+        panelHeight = Math.max(96, height + dy);
+        sizePanel();
+    });
+    toggle.addEventListener('click', () => {
+        content.hidden = !content.hidden;
+        resize.hidden = content.hidden;
+        toggle.setAttribute('aria-expanded', String(!content.hidden));
+        if (content.hidden) feeds.forEach(feed => { feed.details.open = false; feed.stop(); });
+        sizePanel();
+    });
+
+    function attach() {
+        const target = document.fullscreenElement || document.body;
+        target.append(panel);
+        clamp();
+    }
+    function visibility() {
+        if (document.hidden) feeds.forEach(feed => feed.stop());
+        else if (!content.hidden) feeds.filter(feed => feed.details.open).forEach(feed => feed.start('low'));
+    }
+    function dispose() {
+        feeds.forEach(feed => feed.stop());
+        panel.remove();
+        window.removeEventListener('resize', sizePanel);
+        document.removeEventListener('fullscreenchange', attach);
+        document.removeEventListener('visibilitychange', visibility);
+        for (const type of ['keydown', 'keypress', 'keyup']) {
+            window.removeEventListener(type, keepCameraKeysLocal, true);
+        }
+    }
+    // Guacamole listens in the document's capture phase. Handle panel keys
+    // at the window so they do not get forwarded to the remote application.
+    for (const type of ['keydown', 'keypress', 'keyup']) {
+        window.addEventListener(type, keepCameraKeysLocal, true);
+    }
+    window.addEventListener('resize', sizePanel);
+    document.addEventListener('fullscreenchange', attach);
+    document.addEventListener('visibilitychange', visibility);
+    attach();
+    return dispose;
+}
+
+let dispose;
+let generation = 0;
+let styles;
+function loadStyles() {
+    if (!styles) {
+        styles = new Promise((resolve, reject) => {
+            const stylesheet = node('link');
+            stylesheet.rel = 'stylesheet';
+            stylesheet.href = '/assets/css/guacamole-cameras.css';
+            stylesheet.addEventListener('load', resolve, { once: true });
+            stylesheet.addEventListener('error', () => {
+                stylesheet.remove();
+                styles = null;
+                reject(new Error('Camera panel styles unavailable'));
+            }, { once: true });
+            document.head.append(stylesheet);
+        });
+    }
+    return styles;
+}
+
+async function updatePanel() {
+    const currentGeneration = ++generation;
+    dispose?.();
+    dispose = null;
+    const match = /^#\/client\/([a-zA-Z0-9_-]+)(?:\?|$)/.exec(location.hash);
+    if (!match || !window.RTCPeerConnection) return;
+    try {
+        const response = await fetch(root, { signal: AbortSignal.timeout(4000) });
+        if (!response.ok) return;
+        const { cameras, maxProfile, connectionId } = await response.json();
+        const activeConnection = atob(match[1].replace(/-/g, '+').replace(/_/g, '/'));
+        if (currentGeneration !== generation || activeConnection !== `${connectionId}\0c\0mysql` || !cameras.length) return;
+        await loadStyles();
+        if (currentGeneration === generation) dispose = cameraPanel(cameras, maxProfile);
+    } catch {
+        // Camera discovery is independent of the desktop connection.
+    }
+}
+
+window.addEventListener('hashchange', updatePanel);
+window.addEventListener('pagehide', () => { ++generation; dispose?.(); });
+window.addEventListener('pageshow', event => { if (event.persisted) void updatePanel(); });
+void updatePanel();

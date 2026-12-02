@@ -9,6 +9,7 @@
             saveCredentials = () => {},
             closeTrust = () => {},
             previewTrust = () => {},
+            fetchTrustFromStation = () => {},
             saveTrust = () => {},
             verifyTrust = () => {},
             deleteTrust = () => {},
@@ -38,6 +39,7 @@
             addListener('closeTrust', 'click', closeTrust);
             addListener('cancelTrust', 'click', closeTrust);
             addListener('previewTrust', 'click', previewTrust);
+            addListener('fetchTrustFromStation', 'click', fetchTrustFromStation);
             addListener('saveTrust', 'click', saveTrust);
             addListener('verifyTrust', 'click', verifyTrust);
             addListener('deleteTrust', 'click', deleteTrust);

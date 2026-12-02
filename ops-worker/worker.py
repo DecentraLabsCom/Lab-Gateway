@@ -25,6 +25,7 @@ from werkzeug.utils import secure_filename
 import wakeonlan as _wakeonlan
 import requests
 import winrm
+from camera_station_client import register_camera_with_relay
 from ops_app_factory import create_app, register_blueprints
 from wake_ops_persistence import get_schedule as _get_wake_ops_schedule_impl
 from wake_ops_persistence import latest_wake_operation as _latest_wake_operation_impl
@@ -95,6 +96,7 @@ from winrm_trust import (
     validate_winrm_certificate as _validate_winrm_certificate_impl,
     WINRM_CERTIFICATE_MAX_BYTES as _WINRM_CERTIFICATE_MAX_BYTES_DEFAULT,
 )
+from winrm_certificate_probe import fetch_winrm_peer_certificate as _fetch_winrm_peer_certificate_impl
 from winrm_trust_store import (
     delete_trust_files as _delete_trust_files_impl,
     materialize_trust_pem as _materialize_trust_pem_impl,
@@ -611,6 +613,7 @@ FMU_STATUS_BACKEND = _RUNTIME_POLICY.fmu_status_backend
 FMU_STATUS_STATION_HOST = _RUNTIME_POLICY.fmu_status_station_host
 FMU_STATUS_STATION_BASE_URL = _RUNTIME_POLICY.fmu_status_station_base_url
 FMU_STATION_INTERNAL_TOKEN = _env_or_secret_file("FMU_STATION_INTERNAL_TOKEN")
+CAMERA_RELAY_URL = os.getenv("CAMERA_RELAY_URL", "http://camera-relay:8080")
 # The Ops Worker is intentionally not a public API. OpenResty authenticates
 # the operator at the edge and injects this separate, gateway-local credential.
 OPS_INTERNAL_AUTH_TOKEN = _RUNTIME_POLICY.ops_internal_auth_token
@@ -853,6 +856,7 @@ _read_winrm_trust_metadata = _WINRM_TRUST_RUNTIME.read_winrm_trust_metadata
 _write_winrm_trust_metadata = _WINRM_TRUST_RUNTIME.write_winrm_trust_metadata
 _validate_winrm_certificate = _WINRM_TRUST_RUNTIME.validate_winrm_certificate
 _read_winrm_certificate_upload = _WINRM_TRUST_RUNTIME.read_winrm_certificate_upload
+_fetch_winrm_peer_certificate = _fetch_winrm_peer_certificate_impl
 _winrm_trust_request_value = _WINRM_TRUST_RUNTIME.winrm_trust_request_value
 _winrm_certificate_response_metadata = _WINRM_TRUST_RUNTIME.winrm_certificate_response_metadata
 _store_winrm_trust_certificate = _WINRM_TRUST_RUNTIME.store_winrm_trust_certificate
@@ -2226,6 +2230,7 @@ _LAB_RESOLUTION_RUNTIME = create_lab_resolution_composition(
     get_monotonic=lambda: time.monotonic,
 )
 resolve_host_by_lab = _LAB_RESOLUTION_RUNTIME.resolve_host_by_lab
+resolve_lab_access_key = _LAB_RESOLUTION_RUNTIME.resolve_lab_access_key
 resolve_lab_ids_for_host = _LAB_RESOLUTION_RUNTIME.resolve_lab_ids_for_host
 resolve_lab_associations = _LAB_RESOLUTION_RUNTIME.resolve_lab_associations
 resolve_lab_status_targets = _LAB_RESOLUTION_RUNTIME.resolve_lab_status_targets
@@ -2467,6 +2472,7 @@ def _record_reservation_connection_event(payload: Any):
 
 _WORKER_BLUEPRINT_PROVIDERS = {
     "ALLOWED_WINRM_COMMANDS": ALLOWED_WINRM_COMMANDS,
+    "CAMERA_RELAY_URL": CAMERA_RELAY_URL,
     "DB_ENGINE": DB_ENGINE,
     "authorize_remote_session_handoff": authorize_remote_session_handoff,
     "ENOUGH_DISCOVERY_SIGNALS": ENOUGH_DISCOVERY_SIGNALS,
@@ -2492,6 +2498,7 @@ _WORKER_BLUEPRINT_PROVIDERS = {
     "_load_aas_persisted_heartbeat": _load_aas_persisted_heartbeat,
     "_parse_winrm_certificate_bytes": _parse_winrm_certificate_bytes,
     "_read_winrm_certificate_upload": _read_winrm_certificate_upload,
+    "_fetch_winrm_peer_certificate": _fetch_winrm_peer_certificate,
     "_request_id": _request_id,
     "_rows_to_operations": _rows_to_operations,
     "_sanitize_limit": _sanitize_limit,
@@ -2550,6 +2557,12 @@ _WORKER_BLUEPRINT_PROVIDERS = {
     "require_guacamole_provisioner_auth": require_guacamole_provisioner_auth,
     "resolve_guacamole_connection": resolve_guacamole_connection,
     "resolve_host_by_lab": resolve_host_by_lab,
+    "resolve_lab_access_key": resolve_lab_access_key,
+    "run_station_command": run_station_command,
+    "OPS_INTERNAL_AUTH_TOKEN": OPS_INTERNAL_AUTH_TOKEN,
+    "register_camera_with_relay": register_camera_with_relay,
+    "requests": requests,
+    "RESERVATION_AUTOMATOR": RESERVATION_AUTOMATOR,
     "resolve_lab_associations": resolve_lab_associations,
     "resolve_lab_resources": resolve_lab_resources,
     "resolve_lab_status_targets": resolve_lab_status_targets,
