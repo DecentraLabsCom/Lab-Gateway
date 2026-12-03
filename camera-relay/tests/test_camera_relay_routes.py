@@ -1,3 +1,4 @@
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -15,6 +16,7 @@ class Media:
         self.configured = {}
         self.deleted = []
         self.fail_source = False
+        self.fail_delete_source = None
 
     def profiles(self):
         result = {name: ["low", "high"] for name in self.names}
@@ -33,6 +35,8 @@ class Media:
         self.configured[path] = source
 
     def delete_source(self, path):
+        if self.fail_delete_source is True or self.fail_delete_source == path:
+            raise MediaError("private source delete failure")
         self.deleted.append(path)
         self.configured.pop(path, None)
 
@@ -74,8 +78,8 @@ def test_admin_lists_sources_and_assignments_and_no_cache(service):
     sources = client.get("/admin/sources", headers=admin)
     assert sources.status_code == 200
     assert sources.json["sources"] == [
-        {"id": "bench", "profiles": ["low", "high"]},
-        {"id": "scope", "profiles": ["low", "high"]},
+        {"id": "bench", "profiles": ["low", "high"], "origin": "static"},
+        {"id": "scope", "profiles": ["low", "high"], "origin": "static"},
     ]
     assert sources.headers["Cache-Control"] == "no-store"
     assert client.get("/admin/labs/12/5", headers=admin).json == {
@@ -145,6 +149,7 @@ def test_station_import_registers_on_demand_paths_without_assigning_or_returning
         ("workbench", "high", payload["profiles"]["high"]),
         ("workbench", "low", payload["profiles"]["low"]),
     ]
+    assert client.get("/admin/sources", headers=admin).json["sources"][-1]["origin"] == "station"
 
 
 def test_lab_manager_saves_a_gateway_reachable_ip_camera_without_a_lab_assignment(service):
@@ -170,6 +175,102 @@ def test_lab_manager_saves_a_gateway_reachable_ip_camera_without_a_lab_assignmen
         ("pump-room", "high", f"rtsp://operator:{password}@192.168.20.44:554/live/main"),
         ("pump-room", "low", f"rtsp://operator:{password}@192.168.20.44:554/live/sub"),
     ]
+    source = next(item for item in client.get("/admin/sources", headers=admin).json["sources"]
+                  if item["id"] == "pump-room")
+    assert source["origin"] == "gateway"
+
+
+def test_gateway_source_delete_removes_paths_all_assignments_and_expires_live_peers(service):
+    relay, client, admin, _, _ = service
+    assert client.post("/admin/network", json={
+        "camera": "pump-room",
+        "profiles": {
+            "low": "rtsp://operator:secret@192.168.20.44:554/live/sub",
+            "high": "rtsp://operator:secret@192.168.20.44:554/live/main",
+        },
+    }, headers=admin).status_code == 201
+    assert client.put("/admin/labs/12/5/pump-room", json={"label": "Pump room"}, headers=admin).status_code == 204
+    assert client.put("/admin/labs/13/6/pump-room", json={"label": "Pump room"}, headers=admin).status_code == 204
+    peer = Peer("a" * 64, "12", "5", "pump-room", 1100, "/pump-room/resource")
+    relay.peers["active"] = peer
+
+    response = client.delete("/admin/sources/pump-room", headers=admin)
+
+    assert response.status_code == 200
+    assert response.json == {"camera": "pump-room", "removedAssignments": 2}
+    assert "secret" not in response.get_data(as_text=True)
+    assert set(relay.media.deleted) == {"cam-pump-room-low", "cam-pump-room-high"}
+    assert relay.media.configured == {}
+    assert relay.managed_sources("pump-room") == []
+    assert relay.assignments("12", "5") == [{"id": "bench", "label": "Workbench"}]
+    assert relay.assignments("13", "6") == []
+    assert peer.deadline == 0
+    assert all(item["id"] != "pump-room" for item in client.get("/admin/sources", headers=admin).json["sources"])
+
+
+def test_source_delete_refuses_station_and_static_sources(service):
+    relay, client, admin, _, _ = service
+    assert client.post("/admin/import", json=station_import_payload(), headers=admin).status_code == 201
+
+    station_response = client.delete("/admin/sources/workbench", headers=admin)
+    static_response = client.delete("/admin/sources/bench", headers=admin)
+
+    assert station_response.status_code == 409
+    assert station_response.json["code"] == "CAMERA_SOURCE_NOT_GATEWAY_MANAGED"
+    assert static_response.status_code == 409
+    assert static_response.json["code"] == "CAMERA_SOURCE_NOT_GATEWAY_MANAGED"
+    assert relay.media.deleted == []
+    assert relay.managed_source_origins() == {"workbench": "station"}
+    assert relay.assignments("12", "5") == [{"id": "bench", "label": "Workbench"}]
+
+
+def test_source_delete_rolls_back_paths_and_assignments_when_media_delete_fails(service):
+    relay, client, admin, _, _ = service
+    assert client.post("/admin/network", json={
+        "camera": "pump-room",
+        "profiles": {
+            "low": "rtsp://operator:secret@192.168.20.44:554/live/sub",
+            "high": "rtsp://operator:secret@192.168.20.44:554/live/main",
+        },
+    }, headers=admin).status_code == 201
+    assert client.put("/admin/labs/12/5/pump-room", json={"label": "Pump room"}, headers=admin).status_code == 204
+    relay.media.fail_delete_source = "cam-pump-room-low"
+
+    response = client.delete("/admin/sources/pump-room", headers=admin)
+
+    assert response.status_code == 503
+    assert response.json == {"error": "Camera relay or source is unavailable."}
+    assert relay.managed_sources("pump-room") == [
+        ("pump-room", "high", "rtsp://operator:secret@192.168.20.44:554/live/main"),
+        ("pump-room", "low", "rtsp://operator:secret@192.168.20.44:554/live/sub"),
+    ]
+    assert relay.media.configured == {
+        "cam-pump-room-high": "rtsp://operator:secret@192.168.20.44:554/live/main",
+        "cam-pump-room-low": "rtsp://operator:secret@192.168.20.44:554/live/sub",
+    }
+    assert relay.assignments("12", "5") == [
+        {"id": "pump-room", "label": "Pump room"}, {"id": "bench", "label": "Workbench"},
+    ]
+
+
+def test_existing_source_database_migration_classifies_station_urls_as_protected(tmp_path):
+    database = tmp_path / "legacy-cameras.db"
+    station_source = "rtsp://gateway:" + "a" * 48 + "@192.168.10.32:8554/cam-workbench-low"
+    with sqlite3.connect(database) as db:
+        db.execute("""
+            CREATE TABLE managed_sources (
+                camera TEXT NOT NULL, profile TEXT NOT NULL, source TEXT NOT NULL,
+                PRIMARY KEY (camera, profile)
+            )
+        """)
+        db.executemany("INSERT INTO managed_sources VALUES (?, ?, ?)", [
+            ("workbench", "low", station_source),
+            ("pump-room", "low", "rtsp://operator:secret@192.168.20.44/live"),
+        ])
+
+    relay = CameraRelay(database, Media(names=()))
+
+    assert relay.managed_source_origins() == {"pump-room": "gateway", "workbench": "station"}
 
 
 def test_network_source_endpoint_rejects_assignment_fields(service):
@@ -228,6 +329,23 @@ def test_station_import_is_idempotent_and_updates_only_relay_managed_paths_witho
     assert response.status_code == 201
     assert relay.assignments("12", "5") == [{"id": "bench", "label": "Workbench"}]
     assert len(relay.media.configured) == 1
+
+
+def test_direct_gateway_source_cannot_reclassify_a_station_managed_camera(service):
+    relay, client, admin, _, _ = service
+    assert client.post("/admin/import", json=station_import_payload(), headers=admin).status_code == 201
+
+    response = client.post("/admin/network", json={
+        "camera": "workbench",
+        "profiles": {"low": "rtsp://operator:secret@192.168.10.44:554/live"},
+    }, headers=admin)
+
+    assert response.status_code == 409
+    assert response.json["code"] == "CAMERA_SOURCE_CONFLICT"
+    assert relay.managed_source_origins() == {"workbench": "station"}
+    assert relay.managed_sources("workbench") == [
+        ("workbench", "low", station_import_payload()["profiles"]["low"]),
+    ]
 
 
 def test_station_import_validates_payload_and_protects_existing_static_paths(service):
@@ -302,8 +420,8 @@ def test_station_import_rolls_back_media_when_control_api_fails(service):
     assert response.status_code == 503
     assert relay.assignments("12", "5") == [{"id": "bench", "label": "Workbench"}]
     assert client.get("/admin/sources", headers=admin).json["sources"] == [
-        {"id": "bench", "profiles": ["low", "high"]},
-        {"id": "scope", "profiles": ["low", "high"]},
+        {"id": "bench", "profiles": ["low", "high"], "origin": "static"},
+        {"id": "scope", "profiles": ["low", "high"], "origin": "static"},
     ]
 
 

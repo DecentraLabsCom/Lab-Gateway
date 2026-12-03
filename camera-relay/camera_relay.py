@@ -41,6 +41,29 @@ ICE_SERVER = re.compile(
 )
 
 
+def is_station_source(camera, profile, source):
+    """Recognize the private URL shape emitted by the Station camera relay."""
+    try:
+        parsed = urlsplit(source)
+        address = ipaddress.ip_address(parsed.hostname or "")
+        port = parsed.port
+    except (TypeError, ValueError):
+        return False
+    return (
+        parsed.scheme == "rtsp"
+        and parsed.username == "gateway"
+        and re.fullmatch(r"[a-f0-9]{48}", parsed.password or "") is not None
+        and isinstance(address, ipaddress.IPv4Address)
+        and str(address) == parsed.hostname
+        and any(address in network for network in CAMERA_NETWORKS)
+        and port is not None
+        and 1024 <= port <= 65535
+        and parsed.path == f"/cam-{camera}-{profile}"
+        and not parsed.query
+        and not parsed.fragment
+    )
+
+
 class MediaError(Exception):
     """The local media server did not complete a signaling operation."""
 
@@ -190,9 +213,19 @@ class CameraRelay:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS managed_sources (
                     camera TEXT NOT NULL, profile TEXT NOT NULL, source TEXT NOT NULL,
+                    origin TEXT NOT NULL DEFAULT 'gateway',
                     PRIMARY KEY (camera, profile)
                 )
             """)
+            source_columns = {row[1] for row in db.execute("PRAGMA table_info(managed_sources)")}
+            if "origin" not in source_columns:
+                db.execute("ALTER TABLE managed_sources ADD COLUMN origin TEXT NOT NULL DEFAULT 'gateway'")
+                for camera, profile, source in db.execute("SELECT camera, profile, source FROM managed_sources"):
+                    if is_station_source(camera, profile, source):
+                        db.execute(
+                            "UPDATE managed_sources SET origin='station' WHERE camera=? AND profile=?",
+                            (camera, profile),
+                        )
         try:
             os.chmod(database, 0o600)
         except OSError:
@@ -232,11 +265,22 @@ class CameraRelay:
                 ).fetchall()
         return rows
 
-    def register_managed_source(self, camera, sources):
+    def managed_source_origins(self):
+        with closing(sqlite3.connect(self.database)) as db:
+            rows = db.execute(
+                "SELECT camera, MIN(origin), MAX(origin) FROM managed_sources GROUP BY camera ORDER BY camera"
+            ).fetchall()
+        return {camera: origin if origin == maximum else "unknown" for camera, origin, maximum in rows}
+
+    def register_managed_source(self, camera, sources, *, origin):
         """Apply relay-owned paths first, then persist their source URLs."""
+        if origin not in {"gateway", "station"}:
+            raise ValueError("Camera source origin is invalid")
         with self.lock:
             current = {row[1]: row[2] for row in self.managed_sources(camera)}
             is_managed = bool(current)
+            if is_managed and self.managed_source_origins().get(camera) != origin:
+                abort(409, "Camera source is managed by a different provider.")
             visible = self.media.profiles()
             if camera in visible and not is_managed:
                 abort(409, "Camera path is already configured outside Lab Manager.")
@@ -252,8 +296,8 @@ class CameraRelay:
                 with closing(sqlite3.connect(self.database)) as db, db:
                     db.execute("DELETE FROM managed_sources WHERE camera=?", (camera,))
                     db.executemany(
-                        "INSERT INTO managed_sources VALUES (?, ?, ?)",
-                        [(camera, profile, source) for profile, source in sources.items()],
+                        "INSERT INTO managed_sources (camera, profile, source, origin) VALUES (?, ?, ?, ?)",
+                        [(camera, profile, source, origin) for profile, source in sources.items()],
                     )
                 return {"id": camera, "profiles": [profile for profile in ("low", "high") if profile in sources]}
             except Exception as error:
@@ -276,6 +320,49 @@ class CameraRelay:
                     logging.error("Could not persist imported camera configuration")
                     raise MediaError("Camera configuration could not be saved") from None
                 raise
+
+    def delete_gateway_source(self, camera):
+        """Delete a direct Gateway source, its lab links, and its active leases."""
+        with self.lock:
+            with closing(sqlite3.connect(self.database)) as db:
+                rows = db.execute(
+                    "SELECT profile, source, origin FROM managed_sources WHERE camera=? ORDER BY profile",
+                    (camera,),
+                ).fetchall()
+            if not rows:
+                if camera in self.media.profiles():
+                    abort(409, "Only Gateway-managed network camera sources can be deleted here.")
+                abort(404)
+            if {origin for _, _, origin in rows} != {"gateway"}:
+                abort(409, "Only Gateway-managed network camera sources can be deleted here.")
+
+            removed_paths = []
+            try:
+                for profile, source, _ in rows:
+                    path = f"cam-{camera}-{profile}"
+                    self.media.delete_source(path)
+                    removed_paths.append((path, source))
+                with closing(sqlite3.connect(self.database)) as db, db:
+                    assignments = db.execute(
+                        "SELECT COUNT(*) FROM assignments WHERE camera=?", (camera,)
+                    ).fetchone()[0]
+                    db.execute("DELETE FROM assignments WHERE camera=?", (camera,))
+                    db.execute("DELETE FROM managed_sources WHERE camera=?", (camera,))
+            except Exception as error:
+                for path, source in removed_paths:
+                    try:
+                        self.media.set_source(path, source)
+                    except Exception:
+                        logging.error("Could not restore a camera source after a failed deletion")
+                if isinstance(error, MediaError):
+                    raise
+                logging.error("Could not delete camera source and assignments")
+                raise MediaError("Camera source could not be deleted") from None
+
+            for peer in self.peers.values():
+                if peer.camera == camera:
+                    peer.deadline = 0
+            return assignments
 
     def restore_managed_sources(self):
         profiles = self.media.profiles()
@@ -447,13 +534,25 @@ def create_app(relay, internal_key):
 
     @app.get("/admin/sources")
     def sources():
-        return jsonify(sources=[{"id": camera, "profiles": profiles}
+        origins = relay.managed_source_origins()
+        return jsonify(sources=[{"id": camera, "profiles": profiles, "origin": origins.get(camera, "static")}
                                 for camera, profiles in sorted(relay.media.profiles().items())])
+
+    @app.delete("/admin/sources/<camera>")
+    def delete_source(camera):
+        if not re.fullmatch(CAMERA_ID, camera):
+            abort(400)
+        try:
+            removed_assignments = relay.delete_gateway_source(camera)
+        except WerkzeugHTTPException as error:
+            code = "CAMERA_SOURCE_NOT_FOUND" if error.code == 404 else "CAMERA_SOURCE_NOT_GATEWAY_MANAGED"
+            return jsonify(error=error.description, code=code), error.code or 400
+        return jsonify(camera=camera, removedAssignments=removed_assignments)
 
     @app.post("/admin/import")
     def save_station_camera_source():
         camera, sources = station_camera_sources(request.get_json(silent=True))
-        return jsonify(camera=relay.register_managed_source(camera, sources)), 201
+        return jsonify(camera=relay.register_managed_source(camera, sources, origin="station")), 201
 
     @app.post("/admin/network")
     def add_network_camera():
@@ -462,7 +561,7 @@ def create_app(relay, internal_key):
         except ValueError as error:
             return jsonify(error=str(error), code="CAMERA_SOURCE_INVALID"), 400
         try:
-            registered = relay.register_managed_source(camera, sources)
+            registered = relay.register_managed_source(camera, sources, origin="gateway")
         except WerkzeugHTTPException as error:
             code = "CAMERA_SOURCE_CONFLICT" if error.code == 409 else "CAMERA_SOURCE_INVALID"
             return jsonify(error=error.description, code=code), error.code or 400

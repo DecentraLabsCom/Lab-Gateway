@@ -57,7 +57,7 @@ const elementNames = [
     'Form', 'Source', 'Label', 'Assign',
 ];
 
-async function start(fetch) {
+async function start(fetch, confirm = () => true) {
     const source = await readFile(new URL('../../web/assets/js/lab-manager-cameras.js', import.meta.url), 'utf8');
     const elements = new Map(elementNames.map(name => [`lmCamera${name}`, new Element(`lmCamera${name}`)]));
     const documentListeners = {};
@@ -70,7 +70,7 @@ async function start(fetch) {
         document,
         fetch,
         URL,
-        window: { location: { host: 'gateway.example' } },
+        window: { location: { host: 'gateway.example' }, confirm },
         Option: class {
             constructor(text, value) { this.text = text; this.value = value; }
         },
@@ -243,4 +243,56 @@ test('an empty Station inventory is successful and is separate from the Gateway 
 
     assert.match(elements.get('lmCameraStationStatus').textContent, /No cameras are configured on this Station/);
     assert.match(elements.get('lmCameraSourceStatus').textContent, /No camera sources configured/);
+});
+
+test('only Gateway-managed IP sources can be deleted, and deletion removes their inventory entry', async () => {
+    const calls = [];
+    let gatewaySourceExists = true;
+    const confirmations = [];
+    const elements = await start(async (url, options = {}) => {
+        calls.push({ url, options });
+        if (url === '/lab-admin/labs') return response(labs());
+        if (url === '/ops/cameras/sources') return response({ sources: [
+            ...(gatewaySourceExists ? [{ id: 'pump-room', profiles: ['low', 'high'], origin: 'gateway' }] : []),
+            { id: 'workbench', profiles: ['low'], origin: 'station' },
+            { id: 'legacy-bench', profiles: ['low'], origin: 'static' },
+        ] }, 200, 'gateway.example');
+        if (url === '/ops/cameras/sources/pump-room' && options.method === 'DELETE') {
+            gatewaySourceExists = false;
+            return response({ camera: 'pump-room', removedAssignments: 1 });
+        }
+        throw new Error(`Unexpected fetch ${url}`);
+    }, message => { confirmations.push(message); return true; });
+
+    const rows = elements.get('lmCameraSourceRows').children;
+    assert.equal(rows.length, 3);
+    assert.equal(rows[0].cells[3].children[0].textContent, 'Delete');
+    assert.equal(rows[1].cells[3].children.length, 0, 'Station-managed source has no delete action');
+    assert.equal(rows[2].cells[3].children.length, 0, 'static source has no delete action');
+
+    await rows[0].cells[3].children[0].listeners.click();
+
+    const deletion = calls.find(call => call.url === '/ops/cameras/sources/pump-room');
+    assert.equal(deletion.options.method, 'DELETE');
+    assert.equal(deletion.options.headers['X-Camera-Request'], '1');
+    assert.match(confirmations[0], /all laboratories/i);
+    assert.equal(elements.get('lmCameraSourceRows').children.length, 2);
+    assert.match(elements.get('lmCameraSourceStatus').textContent, /deleted/i);
+});
+
+test('canceling a source deletion leaves it configured', async () => {
+    const calls = [];
+    const elements = await start(async (url, options = {}) => {
+        calls.push({ url, options });
+        if (url === '/lab-admin/labs') return response(labs());
+        if (url === '/ops/cameras/sources') return response({ sources: [
+            { id: 'pump-room', profiles: ['low'], origin: 'gateway' },
+        ] }, 200, 'gateway.example');
+        throw new Error(`Unexpected fetch ${url}`);
+    }, () => false);
+
+    await elements.get('lmCameraSourceRows').children[0].cells[3].children[0].listeners.click();
+
+    assert.equal(calls.some(call => call.options.method === 'DELETE'), false);
+    assert.equal(elements.get('lmCameraSourceRows').children.length, 1);
 });

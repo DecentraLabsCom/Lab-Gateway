@@ -222,6 +222,22 @@ runner.describe("Camera relay signaling", function()
         runner.assert.equals('{"camera":{"id":"pump-room"}}', printed[1])
     end)
 
+    runner.it("deletes a Gateway camera source through the private relay", function()
+        local ngx, calls, _, printed = signal({
+            uri = "/ops/cameras/sources/pump-room",
+            method = "DELETE",
+            origin = "https://gateway.example",
+            header = "1",
+            relay_response = { status = 200, body = '{"camera":"pump-room"}', headers = {
+                ["Content-Type"] = "application/json",
+            } },
+        })
+        runner.assert.equals(200, ngx.status)
+        runner.assert.equals("http://camera-relay:8080/admin/sources/pump-room", calls[1].url)
+        runner.assert.equals("internal", calls[1].args.headers["X-Camera-Key"])
+        runner.assert.equals('{"camera":"pump-room"}', printed[1])
+    end)
+
     runner.it("proxies Station camera inventory to the authenticated Ops Worker", function()
         local ngx, calls = signal({
             uri = "/ops/cameras/stations/labs/12/5/sources",

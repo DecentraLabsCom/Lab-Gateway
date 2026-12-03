@@ -106,6 +106,19 @@ document.addEventListener('DOMContentLoaded', () => {
             const row = sourceRows.insertRow();
             row.insertCell().textContent = camera.id;
             row.insertCell().textContent = camera.profiles.join(', ');
+            row.insertCell().textContent = camera.origin === 'gateway' ? 'Gateway'
+                : camera.origin === 'station' ? 'Lab Station'
+                    : camera.origin === 'static' ? 'Static MediaMTX' : 'Unknown';
+            const actions = row.insertCell();
+            if (camera.origin === 'gateway') {
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.className = 'ghost-btn';
+                remove.textContent = 'Delete';
+                remove.setAttribute('aria-label', `Delete Gateway camera source ${camera.id}`);
+                remove.addEventListener('click', () => deleteSource(camera.id));
+                actions.append(remove);
+            }
         }
         sourceTable.hidden = !sources.length;
         if (sourceError) {
@@ -116,6 +129,30 @@ document.addEventListener('DOMContentLoaded', () => {
             sourceStatus.textContent = `${sources.length} camera source${sources.length === 1 ? '' : 's'} saved in this Gateway. Assign them to laboratories in the second card.`;
         }
         updateAssignableSources();
+    }
+
+    async function deleteSource(camera) {
+        if (busy || !camera || !window.confirm(
+            `Delete Gateway camera source ${camera}? This also removes it from all laboratories and closes its active streams.`,
+        )) return;
+        busy = true;
+        setRefreshDisabled(true);
+        sourceStatus.textContent = `Deleting ${camera}...`;
+        try {
+            const result = await request(`${root}sources/${encodeURIComponent(camera)}`, {
+                method: 'DELETE',
+                headers: { 'X-Camera-Request': '1' },
+            });
+            await loadSources();
+            if (lab.value) await loadAssignments();
+            const count = Number(result.removedAssignments) || 0;
+            sourceStatus.textContent = `${camera} source deleted and removed from ${count} laboratory assignment${count === 1 ? '' : 's'}.`;
+        } catch (error) {
+            sourceStatus.textContent = errorMessage(error);
+        } finally {
+            setRefreshDisabled(false);
+            busy = false;
+        }
     }
 
     function updateAssignableSources() {

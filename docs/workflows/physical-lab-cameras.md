@@ -82,7 +82,11 @@ camera assignments on each access Gateway.
    expected when the source Station has no cameras configured. To unlink a
    camera, select **Remove**. Assignments and relay-managed RTSP URLs are
    stored in the `camera-assignments` Compose volume. Reassign cameras in Lab
-   Manager if the Guacamole connection ID changes.
+   Manager if the Guacamole connection ID changes. To delete a direct Gateway
+   source, select **Delete** in **Camera sources** and confirm; this also
+   removes its assignments in every lab and expires its active camera leases.
+   Station-managed and static MediaMTX sources cannot be deleted from Lab
+   Manager.
 
 ### Cameras managed by Lab Station
 
