@@ -85,8 +85,10 @@ camera assignments on each access Gateway.
    Manager if the Guacamole connection ID changes. To delete a direct Gateway
    source, select **Delete** in **Camera sources** and confirm; this also
    removes its assignments in every lab and expires its active camera leases.
-   Station-managed and static MediaMTX sources cannot be deleted from Lab
-   Manager.
+   To change a direct Gateway source, select **Edit** and enter only the low
+   and/or high RTSP profile URLs to replace. Blank fields keep their saved
+   profiles; URLs and credentials are not shown in the inventory. Station-managed
+   and static MediaMTX sources cannot be edited or deleted from Lab Manager.
 
 ### Cameras managed by Lab Station
 

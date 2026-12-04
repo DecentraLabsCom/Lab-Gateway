@@ -66,7 +66,7 @@ function response(payload, status = 200, gatewayId = null) {
 
 const elementNames = [
     'SourceStatus', 'Sources', 'SourceRows', 'SourceRefresh',
-    'NetworkForm', 'NetworkId', 'NetworkLow', 'NetworkHigh', 'NetworkAdd',
+    'NetworkForm', 'NetworkId', 'NetworkLow', 'NetworkHigh', 'NetworkAdd', 'NetworkCancel',
     'StationLab', 'StationStatus', 'StationSources', 'StationRows',
     'AssignmentStatus', 'AssignmentRefresh', 'Lab', 'Assignments', 'Rows',
     'Form', 'Source', 'Label', 'Assign',
@@ -274,6 +274,48 @@ test('an empty Station inventory is successful and is separate from the Gateway 
     assert.match(elements.get('lmCameraSourceStatus').textContent, /No camera sources configured/);
 });
 
+test('a Gateway source can be edited by profile while Station URLs remain hidden', async () => {
+    const calls = [];
+    const elements = await start(async (url, options = {}) => {
+        calls.push({ url, options });
+        if (url === '/lab-admin/labs') return response(labs());
+        if (url === '/ops/cameras/sources') return response({ sources: [
+            { id: 'pump-room', profiles: ['low', 'high'], origin: 'gateway' },
+            { id: 'workbench', profiles: ['low'], origin: 'station' },
+        ] }, 200, 'gateway.example');
+        if (url === '/ops/cameras/network/pump-room' && options.method === 'PATCH') {
+            return response({ camera: { id: 'pump-room', profiles: ['low', 'high'] } });
+        }
+        throw new Error(`Unexpected fetch ${url}`);
+    });
+
+    const sourceRows = elements.get('lmCameraSourceRows').children;
+    const gatewayActions = sourceRows[0].cells[3].children;
+    assert.deepEqual(gatewayActions.map(button => button.textContent), ['Edit', 'Delete']);
+    assert.equal(sourceRows[1].cells[3].children.length, 0, 'Station sources cannot be edited from this form');
+
+    await gatewayActions[0].listeners.click();
+    assert.equal(elements.get('lmCameraNetworkId').value, 'pump-room');
+    assert.equal(elements.get('lmCameraNetworkId').readOnly, true);
+    assert.equal(elements.get('lmCameraNetworkLow').required, false);
+    assert.equal(elements.get('lmCameraNetworkHigh').required, false);
+    assert.equal(elements.get('lmCameraNetworkCancel').hidden, false);
+    assert.equal(elements.get('lmCameraNetworkAdd').textContent, 'Update camera source');
+
+    elements.get('lmCameraNetworkHigh').value = 'rtsps://operator:new-secret@192.168.20.45:322/live/main';
+    await elements.get('lmCameraNetworkForm').listeners.submit({ preventDefault() {} });
+
+    const update = calls.find(call => call.options.method === 'PATCH');
+    assert.equal(update.url, '/ops/cameras/network/pump-room');
+    assert.equal(update.options.headers['X-Camera-Request'], '1');
+    assert.deepEqual(JSON.parse(update.options.body), {
+        profiles: { high: 'rtsps://operator:new-secret@192.168.20.45:322/live/main' },
+    });
+    assert.equal(elements.get('lmCameraNetworkId').readOnly, false);
+    assert.equal(elements.get('lmCameraNetworkCancel').hidden, true);
+    assert.match(elements.get('lmCameraSourceStatus').textContent, /source updated/i);
+});
+
 test('only Gateway-managed IP sources can be deleted, and deletion removes their inventory entry', async () => {
     const calls = [];
     let gatewaySourceExists = true;
@@ -295,11 +337,11 @@ test('only Gateway-managed IP sources can be deleted, and deletion removes their
 
     const rows = elements.get('lmCameraSourceRows').children;
     assert.equal(rows.length, 3);
-    assert.equal(rows[0].cells[3].children[0].textContent, 'Delete');
+    assert.deepEqual(rows[0].cells[3].children.map(button => button.textContent), ['Edit', 'Delete']);
     assert.equal(rows[1].cells[3].children.length, 0, 'Station-managed source has no delete action');
     assert.equal(rows[2].cells[3].children.length, 0, 'static source has no delete action');
 
-    await rows[0].cells[3].children[0].listeners.click();
+    await rows[0].cells[3].children[1].listeners.click();
 
     const deletion = calls.find(call => call.url === '/ops/cameras/sources/pump-room');
     assert.equal(deletion.options.method, 'DELETE');
@@ -320,7 +362,9 @@ test('canceling a source deletion leaves it configured', async () => {
         throw new Error(`Unexpected fetch ${url}`);
     }, () => false);
 
-    await elements.get('lmCameraSourceRows').children[0].cells[3].children[0].listeners.click();
+    const deleteButton = elements.get('lmCameraSourceRows').children[0].cells[3].children
+        .find(button => button.textContent === 'Delete');
+    await deleteButton.listeners.click();
 
     assert.equal(calls.some(call => call.options.method === 'DELETE'), false);
     assert.equal(elements.get('lmCameraSourceRows').children.length, 1);

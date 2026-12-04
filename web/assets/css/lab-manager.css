@@ -870,6 +870,92 @@ body {
     border-radius: 10px;
 }
 
+#lmCameraSources,
+#lmCameraAssignments {
+    margin: 16px 0 20px;
+    border-color: rgba(77, 225, 255, 0.18);
+    border-radius: 14px;
+    background: linear-gradient(145deg, rgba(17, 23, 39, 0.88), rgba(13, 18, 32, 0.72));
+}
+
+.camera-record-table {
+    width: 100%;
+    min-width: 540px;
+    border-collapse: separate;
+    border-spacing: 0;
+    color: var(--text);
+}
+
+.camera-record-table th,
+.camera-record-table td {
+    padding: 15px 20px;
+    border-bottom: 1px solid rgba(154, 176, 198, 0.13);
+    text-align: left;
+    vertical-align: middle;
+}
+
+.camera-record-table th + th,
+.camera-record-table td + td {
+    border-left: 1px solid rgba(154, 176, 198, 0.1);
+}
+
+.camera-record-table thead th {
+    background: rgba(77, 225, 255, 0.045);
+    color: var(--muted);
+    font-size: 0.76rem;
+    font-weight: 700;
+    letter-spacing: 0.075em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.camera-record-table tbody tr {
+    background: rgba(13, 18, 32, 0.34);
+    transition: background-color 0.16s ease;
+}
+
+.camera-record-table tbody tr:nth-child(even) {
+    background: rgba(26, 36, 54, 0.34);
+}
+
+.camera-record-table tbody tr:hover {
+    background: rgba(77, 225, 255, 0.055);
+}
+
+.camera-record-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+.camera-record-table tbody td:first-child {
+    color: #eaf3ff;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+.camera-record-table tbody td:last-child {
+    white-space: nowrap;
+}
+
+.camera-source-table tbody td:last-child .ghost-btn + .ghost-btn {
+    margin-left: 8px;
+}
+
+.camera-source-table th:nth-child(1) { width: 23%; }
+.camera-source-table th:nth-child(2) { width: 35%; }
+.camera-source-table th:nth-child(3) { width: 24%; }
+.camera-source-table th:nth-child(4) { width: 18%; }
+
+.camera-assignment-table th:nth-child(1) { width: 38%; }
+.camera-assignment-table th:nth-child(2) { width: 40%; }
+.camera-assignment-table th:nth-child(3) { width: 22%; }
+
+@media (max-width: 640px) {
+    .camera-record-table th,
+    .camera-record-table td {
+        padding: 12px 14px;
+    }
+}
+
 .camera-station-import-controls {
     display: flex;
     flex-wrap: wrap;
@@ -892,6 +978,13 @@ body {
 
 .camera-network-url input {
     width: 100%;
+}
+
+.camera-network-form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
 }
 
 .mini-table {

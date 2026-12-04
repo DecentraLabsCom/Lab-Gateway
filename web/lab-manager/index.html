@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Lab Manager - DecentraLabs</title>
-    <link rel="stylesheet" href="../assets/css/lab-manager.css?v=lab-manager-tabs-equal-width-v1">
+    <link rel="stylesheet" href="../assets/css/lab-manager.css?v=lab-manager-tabs-equal-width-v1-camera-lists-v1-camera-source-edit-v1">
     <link rel="stylesheet" href="../assets/css/auth-token-modal.css?v=auth-token-modal-svg-v2">
 </head>
 <body>
@@ -927,15 +927,16 @@
                     <div class="card-body">
                         <p id="lmCameraSourceStatus" role="status" aria-live="polite"></p>
                         <div class="table-wrap" id="lmCameraSources" hidden>
-                            <table>
+                            <table class="camera-record-table camera-source-table">
                                 <thead><tr><th>Source</th><th>Profiles</th><th>Managed by</th><th>Actions</th></tr></thead>
                                 <tbody id="lmCameraSourceRows"></tbody>
                             </table>
                         </div>
                         <p class="hint camera-network-help">
-                            To update a source managed by Lab Manager, save its new URLs with the same camera ID. Static
-                            MediaMTX sources are listed here but cannot be replaced from this form. Delete removes a
-                            Gateway source and all of its laboratory assignments; Station and static sources are protected.
+                            Use Edit to replace either RTSP profile on a Gateway source. Enter only the profile URLs you
+                            want to change; blank fields keep their saved URLs. Source URLs and credentials are never
+                            shown in this list. Delete removes a Gateway source and all its laboratory assignments;
+                            Station and static sources are protected.
                         </p>
                         <div class="mt-3">
                             <h3>Define a Gateway-reachable IP camera</h3>
@@ -959,7 +960,10 @@
                                     <input id="lmCameraNetworkHigh" type="text" maxlength="1024" autocomplete="off"
                                         placeholder="rtsp://user:password@192.168.10.44/stream-high">
                                 </label>
-                                <div><button class="primary-btn" type="submit" id="lmCameraNetworkAdd">Save camera source</button></div>
+                                <div class="camera-network-form-actions">
+                                    <button class="primary-btn" type="submit" id="lmCameraNetworkAdd">Save camera source</button>
+                                    <button class="ghost-btn" type="button" id="lmCameraNetworkCancel" hidden>Cancel edit</button>
+                                </div>
                             </form>
                         </div>
                         <div class="mt-3" id="lmCameraStationSection">
@@ -994,7 +998,7 @@
                         </label>
                         <p id="lmCameraAssignmentStatus" role="status" aria-live="polite"></p>
                         <div class="table-wrap" id="lmCameraAssignments" hidden>
-                            <table>
+                            <table class="camera-record-table camera-assignment-table">
                                 <thead><tr><th>Label</th><th>Source</th><th>Actions</th></tr></thead>
                                 <tbody id="lmCameraRows"></tbody>
                             </table>
@@ -1659,7 +1663,7 @@
 
     <script src="../assets/js/auth-token-handler.js?v=auth-token-modal-svg-v2"></script>
     <script src="../assets/js/lab-manager-tabs.js?v=lab-manager-tabs-v3"></script>
-    <script src="../assets/js/lab-manager-cameras.js?v=7"></script>
+    <script src="../assets/js/lab-manager-cameras.js?v=8"></script>
     <script src="../assets/js/lab-manager-income.js?v=lab-manager-income-v1"></script>
     <script src="../assets/js/core/state.js?v=lab-manager-state-v1"></script>
     <script src="../assets/js/core/api-client.js?v=lab-manager-api-client-v1"></script>

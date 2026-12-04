@@ -272,34 +272,41 @@ class CameraRelay:
             ).fetchall()
         return {camera: origin if origin == maximum else "unknown" for camera, origin, maximum in rows}
 
-    def register_managed_source(self, camera, sources, *, origin):
+    def register_managed_source(self, camera, sources, *, origin, merge_profiles=False):
         """Apply relay-owned paths first, then persist their source URLs."""
         if origin not in {"gateway", "station"}:
             raise ValueError("Camera source origin is invalid")
+        if merge_profiles and origin != "gateway":
+            raise ValueError("Only Gateway-managed sources support profile updates.")
         with self.lock:
             current = {row[1]: row[2] for row in self.managed_sources(camera)}
             is_managed = bool(current)
             if is_managed and self.managed_source_origins().get(camera) != origin:
                 abort(409, "Camera source is managed by a different provider.")
             visible = self.media.profiles()
+            if merge_profiles and not is_managed:
+                if camera in visible:
+                    abort(409, "Only Gateway-managed network camera sources can be edited here.")
+                abort(404, "Gateway camera source was not found.")
             if camera in visible and not is_managed:
                 abort(409, "Camera path is already configured outside Lab Manager.")
 
+            persisted_sources = {**current, **sources} if merge_profiles else sources
             changed = []
             try:
                 for profile, source in sources.items():
                     self.media.set_source(f"cam-{camera}-{profile}", source, replace=profile in current)
                     changed.append(profile)
-                for profile in set(current) - set(sources):
+                for profile in set(current) - set(persisted_sources):
                     self.media.delete_source(f"cam-{camera}-{profile}")
 
                 with closing(sqlite3.connect(self.database)) as db, db:
                     db.execute("DELETE FROM managed_sources WHERE camera=?", (camera,))
                     db.executemany(
                         "INSERT INTO managed_sources (camera, profile, source, origin) VALUES (?, ?, ?, ?)",
-                        [(camera, profile, source, origin) for profile, source in sources.items()],
+                        [(camera, profile, source, origin) for profile, source in persisted_sources.items()],
                     )
-                return {"id": camera, "profiles": [profile for profile in ("low", "high") if profile in sources]}
+                return {"id": camera, "profiles": [profile for profile in ("low", "high") if profile in persisted_sources]}
             except Exception as error:
                 # Restore the previous relay-owned configuration if either the
                 # media API or SQLite fails part way through the import.
@@ -311,7 +318,7 @@ class CameraRelay:
                             self.media.delete_source(f"cam-{camera}-{profile}")
                     except Exception:
                         logging.error("Could not roll back a camera source update")
-                for profile in set(current) - set(sources):
+                for profile in set(current) - set(persisted_sources):
                     try:
                         self.media.set_source(f"cam-{camera}-{profile}", current[profile])
                     except Exception:
@@ -490,18 +497,27 @@ def network_camera_source(value):
     return value
 
 
+def network_camera_profiles(profiles, *, require_low):
+    if not isinstance(profiles, dict) or not profiles or not set(profiles) <= {"low", "high"}:
+        raise ValueError("At least one valid RTSP profile is required.")
+    if require_low and "low" not in profiles:
+        raise ValueError("A low RTSP profile is required; high is optional.")
+    return {profile: network_camera_source(source) for profile, source in profiles.items()}
+
+
 def network_camera_payload(payload):
     if not isinstance(payload, dict) or set(payload) != {"camera", "profiles"}:
         raise ValueError("Camera ID and RTSP profiles are required.")
     camera = payload["camera"]
-    profiles = payload["profiles"]
     if not isinstance(camera, str) or not re.fullmatch(CAMERA_ID, camera):
         raise ValueError("Camera ID must use lowercase letters, digits and hyphens.")
-    if not isinstance(profiles, dict) or "low" not in profiles or not set(profiles) <= {"low", "high"}:
-        raise ValueError("A low RTSP profile is required; high is optional.")
-    return camera, {
-        profile: network_camera_source(source) for profile, source in profiles.items()
-    }
+    return camera, network_camera_profiles(payload["profiles"], require_low=True)
+
+
+def network_camera_update_payload(payload):
+    if not isinstance(payload, dict) or set(payload) != {"profiles"}:
+        raise ValueError("RTSP profiles are required.")
+    return network_camera_profiles(payload["profiles"], require_low=False)
 
 
 def create_app(relay, internal_key):
@@ -566,6 +582,23 @@ def create_app(relay, internal_key):
             code = "CAMERA_SOURCE_CONFLICT" if error.code == 409 else "CAMERA_SOURCE_INVALID"
             return jsonify(error=error.description, code=code), error.code or 400
         return jsonify(camera=registered), 201
+
+    @app.patch("/admin/network/<camera>")
+    def update_network_camera(camera):
+        if not re.fullmatch(CAMERA_ID, camera):
+            abort(400)
+        try:
+            sources = network_camera_update_payload(request.get_json(silent=True))
+        except ValueError as error:
+            return jsonify(error=str(error), code="CAMERA_SOURCE_INVALID"), 400
+        try:
+            registered = relay.register_managed_source(
+                camera, sources, origin="gateway", merge_profiles=True,
+            )
+        except WerkzeugHTTPException as error:
+            code = "CAMERA_SOURCE_CONFLICT" if error.code == 409 else "CAMERA_SOURCE_NOT_FOUND"
+            return jsonify(error=error.description, code=code), error.code or 400
+        return jsonify(camera=registered), 200
 
     @app.get("/admin/labs/<lab>/<connection>")
     def assignments(lab, connection):

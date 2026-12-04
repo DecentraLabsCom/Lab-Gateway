@@ -222,6 +222,25 @@ runner.describe("Camera relay signaling", function()
         runner.assert.equals('{"camera":{"id":"pump-room"}}', printed[1])
     end)
 
+    runner.it("sends profile-only Gateway source edits through the protected relay", function()
+        local ngx, calls, _, printed = signal({
+            uri = "/ops/cameras/network/pump-room",
+            method = "PATCH",
+            origin = "https://gateway.example",
+            header = "1",
+            content_type = "application/json",
+            body = '{"profiles":{"high":"rtsps://operator:secret@192.168.20.45:322/live/main"}}',
+            relay_response = { status = 200, body = '{"camera":{"id":"pump-room","profiles":["low","high"]}}', headers = {
+                ["Content-Type"] = "application/json",
+            } },
+        })
+        runner.assert.equals(200, ngx.status)
+        runner.assert.equals("http://camera-relay:8080/admin/network/pump-room", calls[1].url)
+        runner.assert.equals("internal", calls[1].args.headers["X-Camera-Key"])
+        runner.assert.equals('{"profiles":{"high":"rtsps://operator:secret@192.168.20.45:322/live/main"}}', calls[1].args.body)
+        runner.assert.equals('{"camera":{"id":"pump-room","profiles":["low","high"]}}', printed[1])
+    end)
+
     runner.it("deletes a Gateway camera source through the private relay", function()
         local ngx, calls, _, printed = signal({
             uri = "/ops/cameras/sources/pump-room",

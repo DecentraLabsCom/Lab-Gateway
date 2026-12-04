@@ -180,6 +180,66 @@ def test_lab_manager_saves_a_gateway_reachable_ip_camera_without_a_lab_assignmen
     assert source["origin"] == "gateway"
 
 
+def test_gateway_source_edit_updates_only_submitted_profiles_and_never_returns_urls(service):
+    relay, client, admin, _, _ = service
+    original_low = "rtsp://operator:original-secret@192.168.20.44:554/live/sub"
+    original_high = "rtsp://operator:original-secret@192.168.20.44:554/live/main"
+    replacement_high = "rtsps://operator:new-secret@192.168.20.45:322/live/main"
+    assert client.post("/admin/network", json={
+        "camera": "pump-room",
+        "profiles": {"low": original_low, "high": original_high},
+    }, headers=admin).status_code == 201
+    assert client.put("/admin/labs/12/5/pump-room", json={"label": "Pump room"}, headers=admin).status_code == 204
+
+    response = client.patch("/admin/network/pump-room", json={
+        "profiles": {"high": replacement_high},
+    }, headers=admin)
+
+    assert response.status_code == 200
+    assert response.json == {"camera": {"id": "pump-room", "profiles": ["low", "high"]}}
+    assert "secret" not in response.get_data(as_text=True)
+    assert relay.media.configured == {
+        "cam-pump-room-low": original_low,
+        "cam-pump-room-high": replacement_high,
+    }
+    assert relay.managed_sources("pump-room") == [
+        ("pump-room", "high", replacement_high),
+        ("pump-room", "low", original_low),
+    ]
+    assert relay.assignments("12", "5") == [
+        {"id": "pump-room", "label": "Pump room"}, {"id": "bench", "label": "Workbench"},
+    ]
+    source_listing = client.get("/admin/sources", headers=admin).json["sources"]
+    pump_room_listing = next(item for item in source_listing if item["id"] == "pump-room")
+    assert pump_room_listing == {"id": "pump-room", "profiles": ["low", "high"], "origin": "gateway"}
+    assert "original-secret" not in str(source_listing)
+    assert "new-secret" not in str(source_listing)
+
+
+def test_gateway_source_edit_rejects_empty_updates_and_protected_sources(service):
+    _, client, admin, _, _ = service
+    assert client.post("/admin/network", json={
+        "camera": "pump-room",
+        "profiles": {"low": "rtsp://operator:secret@192.168.20.44:554/live/sub"},
+    }, headers=admin).status_code == 201
+    assert client.post("/admin/import", json=station_import_payload(), headers=admin).status_code == 201
+
+    empty_update = client.patch("/admin/network/pump-room", json={"profiles": {}}, headers=admin)
+    static_update = client.patch("/admin/network/bench", json={
+        "profiles": {"low": "rtsp://operator:secret@192.168.20.44:554/live/sub"},
+    }, headers=admin)
+    station_update = client.patch("/admin/network/workbench", json={
+        "profiles": {"low": "rtsp://operator:secret@192.168.20.44:554/live/sub"},
+    }, headers=admin)
+
+    assert empty_update.status_code == 400
+    assert empty_update.json["code"] == "CAMERA_SOURCE_INVALID"
+    assert static_update.status_code == 409
+    assert static_update.json["code"] == "CAMERA_SOURCE_CONFLICT"
+    assert station_update.status_code == 409
+    assert station_update.json["code"] == "CAMERA_SOURCE_CONFLICT"
+
+
 def test_gateway_source_delete_removes_paths_all_assignments_and_expires_live_peers(service):
     relay, client, admin, _, _ = service
     assert client.post("/admin/network", json={

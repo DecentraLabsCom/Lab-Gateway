@@ -10,6 +10,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const networkLow = get('NetworkLow');
     const networkHigh = get('NetworkHigh');
     const networkAdd = get('NetworkAdd');
+    const networkCancel = get('NetworkCancel');
     const stationLab = get('StationLab');
     const stationStatus = get('StationStatus');
     const stationTable = get('StationSources');
@@ -33,6 +34,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let stationGeneration = 0;
     let assignmentGeneration = 0;
     let busy = false;
+    let editingSource = '';
 
     function setRefreshDisabled(disabled) {
         sourceRefresh.disabled = disabled;
@@ -111,6 +113,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     : camera.origin === 'static' ? 'Static MediaMTX' : 'Unknown';
             const actions = row.insertCell();
             if (camera.origin === 'gateway') {
+                const edit = document.createElement('button');
+                edit.type = 'button';
+                edit.className = 'ghost-btn';
+                edit.textContent = 'Edit';
+                edit.setAttribute('aria-label', `Edit Gateway camera source ${camera.id}`);
+                edit.addEventListener('click', () => editNetworkSource(camera.id));
+                actions.append(edit);
+
                 const remove = document.createElement('button');
                 remove.type = 'button';
                 remove.className = 'ghost-btn';
@@ -129,6 +139,36 @@ document.addEventListener('DOMContentLoaded', () => {
             sourceStatus.textContent = `${sources.length} camera source${sources.length === 1 ? '' : 's'} saved in this Gateway. Assign them to laboratories in the second card.`;
         }
         updateAssignableSources();
+    }
+
+    function resetNetworkEditor() {
+        editingSource = '';
+        networkForm.reset();
+        networkId.value = '';
+        networkId.readOnly = false;
+        networkLow.value = '';
+        networkLow.required = true;
+        networkHigh.value = '';
+        networkHigh.required = false;
+        networkAdd.textContent = 'Save camera source';
+        if (networkCancel) networkCancel.hidden = true;
+    }
+
+    function editNetworkSource(camera) {
+        if (busy) return;
+        editingSource = camera;
+        networkForm.reset();
+        networkId.value = camera;
+        networkId.readOnly = true;
+        networkLow.value = '';
+        networkLow.required = false;
+        networkHigh.value = '';
+        networkHigh.required = false;
+        networkAdd.textContent = 'Update camera source';
+        if (networkCancel) networkCancel.hidden = false;
+        sourceStatus.textContent = `Editing ${camera}. Enter one or both replacement RTSP URLs; blank profiles will keep their saved URLs.`;
+        networkForm.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        networkLow.focus();
     }
 
     async function deleteSource(camera) {
@@ -393,33 +433,41 @@ document.addEventListener('DOMContentLoaded', () => {
     async function saveNetworkSource(event) {
         event.preventDefault();
         if (busy) return;
-        const camera = networkId.value.trim();
+        const updating = Boolean(editingSource);
+        const camera = editingSource || networkId.value.trim();
         const low = networkLow.value.trim();
         const high = networkHigh.value.trim();
-        if (!camera || !low) {
-            sourceStatus.textContent = 'Enter a camera ID and low-profile RTSP URL.';
+        const profiles = {};
+        if (low) profiles.low = low;
+        if (high) profiles.high = high;
+        if (!camera || (updating ? !Object.keys(profiles).length : !profiles.low)) {
+            sourceStatus.textContent = updating
+                ? 'Enter at least one RTSP profile URL to update.'
+                : 'Enter a camera ID and low-profile RTSP URL.';
             return;
         }
-        const profiles = { low };
-        if (high) profiles.high = high;
         busy = true;
         setRefreshDisabled(true);
         networkAdd.disabled = true;
-        sourceStatus.textContent = `Saving ${camera} as a Gateway source...`;
+        if (networkCancel) networkCancel.disabled = true;
+        sourceStatus.textContent = updating ? `Updating ${camera}...` : `Saving ${camera} as a Gateway source...`;
         try {
-            await request(`${root}network`, {
-                method: 'POST',
+            await request(updating ? `${root}network/${encodeURIComponent(camera)}` : `${root}network`, {
+                method: updating ? 'PATCH' : 'POST',
                 headers: { 'X-Camera-Request': '1', 'Content-Type': 'application/json' },
-                body: JSON.stringify({ camera, profiles }),
+                body: JSON.stringify(updating ? { profiles } : { camera, profiles }),
             });
-            networkForm.reset();
+            resetNetworkEditor();
             await loadSources();
-            sourceStatus.textContent = `${camera} source saved. Assign it to a destination laboratory in the second card.`;
+            sourceStatus.textContent = updating
+                ? `${camera} source updated. Unedited profiles were kept.`
+                : `${camera} source saved. Assign it to a destination laboratory in the second card.`;
         } catch (error) {
             sourceStatus.textContent = errorMessage(error);
         } finally {
             setRefreshDisabled(false);
             networkAdd.disabled = false;
+            if (networkCancel) networkCancel.disabled = false;
             busy = false;
         }
     }
@@ -429,6 +477,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (label.value.trim()) return changeAssignment(source.value, 'PUT', { label: label.value.trim() });
     });
     networkForm.addEventListener('submit', saveNetworkSource);
+    if (networkCancel) networkCancel.addEventListener('click', () => {
+        resetNetworkEditor();
+        sourceStatus.textContent = 'Source edit canceled. The saved source was not changed.';
+    });
     lab.addEventListener('change', loadAssignments);
     stationLab.addEventListener('change', loadStationSources);
     sourceRefresh.addEventListener('click', load);
