@@ -34,17 +34,19 @@ class CameraFeed {
         this.current = null;
         this.upgradeAfter = 0;
         this.details = node('details');
+        this.player = node('div', '', 'dlabs-camera-player');
         this.video = node('video');
         this.video.muted = true;
         this.video.autoplay = true;
         this.video.playsInline = true;
-        this.status = node('span');
+        this.status = node('span', '', 'dlabs-camera-status');
         this.status.setAttribute('role', 'status');
-        this.retry = node('button', 'Retry');
+        this.player.append(this.video, this.status);
+        this.retry = node('button', 'Retry', 'dlabs-camera-retry');
         this.retry.type = 'button';
         this.retry.hidden = true;
         this.retry.addEventListener('click', () => this.start('low'));
-        this.details.append(node('summary', camera.label), this.video, this.status, this.retry);
+        this.details.append(node('summary', camera.label), this.player, this.retry);
         this.details.addEventListener('toggle', () => {
             if (this.details.open && !this.details.closest('[hidden]') && !document.hidden) this.start('low');
             else this.stop();
@@ -326,7 +328,7 @@ function loadStyles() {
         styles = new Promise((resolve, reject) => {
             const stylesheet = node('link');
             stylesheet.rel = 'stylesheet';
-            stylesheet.href = '/assets/css/guacamole-cameras.css';
+            stylesheet.href = '/assets/css/guacamole-cameras.css?v=camera-panel-layout-v2';
             stylesheet.addEventListener('load', resolve, { once: true });
             stylesheet.addEventListener('error', () => {
                 stylesheet.remove();

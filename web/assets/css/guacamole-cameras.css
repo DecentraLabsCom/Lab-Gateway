@@ -46,5 +46,9 @@
 .dlabs-camera-content { height: 340px; overflow: auto; overscroll-behavior: contain; }
 .dlabs-camera-content details { padding: 4px 8px; border-top: 1px solid #536470; }
 .dlabs-camera-content summary { padding: 4px 0; cursor: pointer; overflow-wrap: anywhere; }
-.dlabs-camera-content video { display: block; width: 100%; max-height: 60vh; object-fit: contain; background: #000; }
+.dlabs-camera-player { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 60vh; overflow: hidden; background: #000; }
+.dlabs-camera-player video { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.dlabs-camera-player .dlabs-camera-status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; margin: 0; padding: 8px; text-align: center; }
+.dlabs-camera-player .dlabs-camera-status:empty { display: none; }
+.dlabs-camera-content details > .dlabs-camera-retry:not([hidden]) { display: block; margin: 8px auto 4px; }
 .dlabs-camera-content span { display: inline-block; margin-inline-end: 4px; }
