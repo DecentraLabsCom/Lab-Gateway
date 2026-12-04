@@ -212,7 +212,10 @@ function cameraPanel(cameras, maxProfile) {
     resize.title = 'Resize camera panel';
     resize.setAttribute('aria-label', resize.title);
     resize.hidden = true;
-    panel.append(header, content, resize);
+    const footer = node('div', '', 'dlabs-camera-footer');
+    footer.hidden = true;
+    footer.append(resize);
+    panel.append(header, content, footer);
     const keyboardActions = new Map();
     const cameraKeys = new Set();
     const position = createCameraPanelPosition(panel);
@@ -267,10 +270,15 @@ function cameraPanel(cameras, maxProfile) {
         clamp();
     });
     let panelWidth = 340;
-    let panelHeight = 340;
+    let panelHeight = null;
     function sizePanel() {
         panel.style.width = content.hidden ? '' : `${Math.min(innerWidth, panelWidth)}px`;
-        content.style.height = `${Math.min(Math.max(80, innerHeight - 80), panelHeight)}px`;
+        const fixedPanelHeight = header.offsetHeight + (footer.hidden ? 0 : footer.offsetHeight) + 24;
+        const maxContentHeight = Math.max(0, innerHeight - fixedPanelHeight);
+        content.style.maxHeight = `${maxContentHeight}px`;
+        content.style.height = panelHeight === null
+            ? 'auto'
+            : `${Math.min(maxContentHeight, panelHeight)}px`;
         clamp();
     }
     gesture(resize, (rectangle, dx, dy, height) => {
@@ -278,13 +286,21 @@ function cameraPanel(cameras, maxProfile) {
         panelHeight = Math.max(96, height + dy);
         sizePanel();
     });
+    feeds.forEach(feed => feed.details.addEventListener('toggle', () => {
+        panelHeight = null;
+        sizePanel();
+    }));
     toggle.addEventListener('click', () => {
         const opening = content.hidden;
         if (opening) position.rememberCollapsed();
         content.hidden = !content.hidden;
         resize.hidden = content.hidden;
+        footer.hidden = content.hidden;
         toggle.setAttribute('aria-expanded', String(!content.hidden));
-        if (content.hidden) feeds.forEach(feed => { feed.details.open = false; feed.stop(); });
+        if (content.hidden) {
+            panelHeight = null;
+            feeds.forEach(feed => { feed.details.open = false; feed.stop(); });
+        }
         sizePanel();
         if (!opening && position.restoreCollapsed()) clamp();
     });
@@ -301,6 +317,7 @@ function cameraPanel(cameras, maxProfile) {
     function dispose() {
         feeds.forEach(feed => feed.stop());
         panel.remove();
+        panelObserver.disconnect();
         window.removeEventListener('resize', sizePanel);
         document.removeEventListener('fullscreenchange', attach);
         document.removeEventListener('visibilitychange', visibility);
@@ -316,6 +333,8 @@ function cameraPanel(cameras, maxProfile) {
     window.addEventListener('resize', sizePanel);
     document.addEventListener('fullscreenchange', attach);
     document.addEventListener('visibilitychange', visibility);
+    const panelObserver = new ResizeObserver(clamp);
+    panelObserver.observe(panel);
     attach();
     return dispose;
 }
@@ -328,7 +347,7 @@ function loadStyles() {
         styles = new Promise((resolve, reject) => {
             const stylesheet = node('link');
             stylesheet.rel = 'stylesheet';
-            stylesheet.href = '/assets/css/guacamole-cameras.css?v=camera-panel-layout-v2';
+            stylesheet.href = '/assets/css/guacamole-cameras.css?v=camera-panel-layout-v3';
             stylesheet.addEventListener('load', resolve, { once: true });
             stylesheet.addEventListener('error', () => {
                 stylesheet.remove();

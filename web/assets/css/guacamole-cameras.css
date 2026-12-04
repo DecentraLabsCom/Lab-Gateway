@@ -6,7 +6,7 @@
     box-sizing: border-box;
     max-width: 100vw;
     color: #eef4f7;
-    background: #19242d;
+    background: transparent;
     border: 1px solid #536470;
     border-radius: 8px;
     box-shadow: 0 2px 12px #0006;
@@ -15,7 +15,19 @@
 }
 
 .dlabs-camera-panel [hidden] { display: none; }
-.dlabs-camera-header { display: flex; padding: 2px; }
+.dlabs-camera-header,
+.dlabs-camera-footer {
+    background: rgba(25, 36, 45, 0.84);
+    backdrop-filter: blur(6px);
+}
+.dlabs-camera-header { display: flex; padding: 2px; border-radius: 7px 7px 0 0; }
+.dlabs-camera-footer {
+    display: flex;
+    justify-content: flex-end;
+    padding: 2px;
+    border-top: 1px solid rgba(83, 100, 112, 0.75);
+    border-radius: 0 0 7px 7px;
+}
 .dlabs-camera-panel .dlabs-camera-header > .dlabs-camera-handle {
     box-sizing: border-box;
     flex: 0 0 66px;
@@ -43,7 +55,7 @@
 .dlabs-camera-panel .dlabs-camera-handle { cursor: move; touch-action: none; }
 .dlabs-camera-panel .dlabs-camera-resize { display: block; margin-inline-start: auto; cursor: nwse-resize; }
 .dlabs-camera-panel .dlabs-camera-resize[hidden] { display: none; }
-.dlabs-camera-content { height: 340px; overflow: auto; overscroll-behavior: contain; }
+.dlabs-camera-content { height: auto; overflow: auto; overscroll-behavior: contain; background: rgba(25, 36, 45, 0.42); }
 .dlabs-camera-content details { padding: 4px 8px; border-top: 1px solid #536470; }
 .dlabs-camera-content summary { padding: 4px 0; cursor: pointer; overflow-wrap: anywhere; }
 .dlabs-camera-player { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 60vh; overflow: hidden; background: #000; }
