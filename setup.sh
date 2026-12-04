@@ -1035,6 +1035,15 @@ if [ -z "$domain" ]; then
     domain="localhost"
 fi
 
+# Keep the camera transport usable by remote viewers by default, even when
+# the profile is enabled later without rerunning the setup wizard.
+camera_bind_default="$(get_env_default "CAMERA_RELAY_BIND_ADDRESS" "$ROOT_ENV_FILE")"
+camera_bind_default="${camera_bind_default:-0.0.0.0}"
+update_env_var "$ROOT_ENV_FILE" "CAMERA_RELAY_BIND_ADDRESS" "$camera_bind_default"
+camera_public_hosts_default="$(get_env_default "CAMERA_RELAY_PUBLIC_HOSTS" "$ROOT_ENV_FILE")"
+camera_public_hosts_default="${camera_public_hosts_default:-$domain}"
+update_env_var "$ROOT_ENV_FILE" "CAMERA_RELAY_PUBLIC_HOSTS" "$camera_public_hosts_default"
+
 # Update .env file with intelligent defaults
 if [ "$domain" = "localhost" ]; then
     echo "Configuring for local development..."

@@ -54,11 +54,12 @@ camera assignments on each access Gateway.
    640 × 360 at 8–12 fps and 250–400 kbit/s for `low`, and 1280 × 720 at
    15–20 fps and 800–1500 kbit/s for `high`. Measure at the site and adjust
    for the detail needed to read the instrument.
-4. Set `CAMERA_RELAY_BIND_ADDRESS` to a host IPv4 address that accepts UDP
-   8189 (`0.0.0.0` binds all host interfaces) and `CAMERA_RELAY_PUBLIC_HOSTS`
-   to comma-separated hostnames or IPs viewers can reach for UDP media. The
-   setup wizard prompts for both values. Forward UDP 8189 through the site's
-   firewall or NAT if required; the wizard cannot change those external rules.
+4. The setup wizard defaults `CAMERA_RELAY_BIND_ADDRESS` to `0.0.0.0` and
+   `CAMERA_RELAY_PUBLIC_HOSTS` to the configured `SERVER_NAME`. This binds UDP
+   8189 on every host interface and advertises the Gateway hostname to viewers;
+   override either value when the network requires it. Forward UDP 8189 through
+   the site's firewall or NAT if required; the wizard cannot change those
+   external rules.
    With an HTTPS-only reverse proxy, Cloudflare Tunnel, or restricted client
    networks, configure reachable TURN in `webrtcICEServers2`, using short-lived
    credentials such as MediaMTX's `AUTH_SECRET` mode. Keep MediaMTX's HTTP

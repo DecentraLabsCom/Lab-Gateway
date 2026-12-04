@@ -17,8 +17,31 @@ ngx.print([[
 (function () {
     "use strict";
 
-    const expiresAt = new URLSearchParams(window.location.search).get("dlabs_session_exp");
-    if (!expiresAt || !/^\d+(?:\.\d+)?$/.test(expiresAt)) {
+    const expiryStorageKey = "decentralabs.guacamoleSessionExpiry";
+    const requestedExpiry = new URLSearchParams(window.location.search).get("dlabs_session_exp");
+    const isValidExpiry = function (value) {
+        return typeof value === "string"
+            && /^\d+(?:\.\d+)?$/.test(value)
+            && Number.isFinite(Number(value));
+    };
+
+    let expiresAt = requestedExpiry;
+    try {
+        if (requestedExpiry !== null) {
+            if (!isValidExpiry(requestedExpiry)) {
+                sessionStorage.removeItem(expiryStorageKey);
+                return;
+            }
+            sessionStorage.setItem(expiryStorageKey, requestedExpiry);
+        } else {
+            expiresAt = sessionStorage.getItem(expiryStorageKey);
+        }
+    } catch (error) {
+        // The original URL still supports expiry handling if tab storage is unavailable.
+        expiresAt = requestedExpiry;
+    }
+
+    if (!isValidExpiry(expiresAt)) {
         return;
     }
 
@@ -31,6 +54,11 @@ ngx.print([[
     const returnToMarketplace = function () {
         const remainingMs = expiresAtMs - Date.now();
         if (remainingMs <= 0) {
+            try {
+                sessionStorage.removeItem(expiryStorageKey);
+            } catch (error) {
+                // Continue with the return even if storage cleanup is unavailable.
+            }
             window.location.replace(marketplaceUrl);
             return;
         }

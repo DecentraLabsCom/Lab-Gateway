@@ -366,7 +366,7 @@ services:
     environment:
       MTX_WEBRTCADDITIONALHOSTS: ${CAMERA_RELAY_PUBLIC_HOSTS:-${SERVER_NAME:-localhost}}
     ports:
-      - "${CAMERA_RELAY_BIND_ADDRESS:-127.0.0.1}:8189:8189/udp"
+      - "${CAMERA_RELAY_BIND_ADDRESS:-0.0.0.0}:8189:8189/udp"
     volumes:
       - type: bind
         source: ${CAMERA_RELAY_CONFIG:-./camera-relay/mediamtx.local.yml}

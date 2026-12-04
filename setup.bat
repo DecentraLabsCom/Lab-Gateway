@@ -496,6 +496,14 @@ if defined domain set "domain=!domain: =!"
 if not defined domain set "domain=localhost"
 if "!domain!"=="" set "domain=localhost"
 
+REM Make camera WebRTC reachable by default, including when its profile is enabled later.
+call :ReadEnvValue "%ROOT_ENV_FILE%" "CAMERA_RELAY_BIND_ADDRESS" camera_bind_default
+if not defined camera_bind_default set "camera_bind_default=0.0.0.0"
+call :UpdateEnv "%ROOT_ENV_FILE%" "CAMERA_RELAY_BIND_ADDRESS" "!camera_bind_default!"
+call :ReadEnvValue "%ROOT_ENV_FILE%" "CAMERA_RELAY_PUBLIC_HOSTS" camera_public_hosts_default
+if not defined camera_public_hosts_default set "camera_public_hosts_default=!domain!"
+call :UpdateEnv "%ROOT_ENV_FILE%" "CAMERA_RELAY_PUBLIC_HOSTS" "!camera_public_hosts_default!"
+
 echo.
 echo Physical Laboratory Cameras
 echo ============================
