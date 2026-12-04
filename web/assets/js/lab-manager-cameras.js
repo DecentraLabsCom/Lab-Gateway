@@ -219,9 +219,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function fillLabSelector(select, options, selected) {
-        select.replaceChildren(...options);
-        select.value = options.some(option => option.value === selected) ? selected : '';
-        select.disabled = options.length <= 1;
+        const ownedOptions = options.map(option => new Option(option.text, option.value));
+        select.replaceChildren(...ownedOptions);
+        select.value = ownedOptions.some(option => option.value === selected) ? selected : '';
+        select.disabled = ownedOptions.length <= 1;
     }
 
     async function load() {

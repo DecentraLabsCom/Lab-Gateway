@@ -18,8 +18,23 @@ class Element {
     addEventListener(name, callback) { this.listeners[name] = callback; }
     setAttribute(name, value) { this.attributes ||= {}; this.attributes[name] = value; }
     replaceChildren(...children) {
-        this.children = children;
-        if (['lmCameraLab', 'lmCameraStationLab', 'lmCameraSource'].includes(this.id)) this.options = children;
+        for (const child of this.children) {
+            if (child.parentElement === this) child.parentElement = null;
+        }
+        this.children = [];
+        const isSelect = ['lmCameraLab', 'lmCameraStationLab', 'lmCameraSource'].includes(this.id);
+        if (isSelect) this.options = [];
+        for (const child of children) {
+            if (child.parentElement && child.parentElement !== this) child.parentElement.removeChild(child);
+            child.parentElement = this;
+            this.children.push(child);
+        }
+        if (isSelect) this.options = this.children;
+    }
+    removeChild(child) {
+        this.children = this.children.filter(item => item !== child);
+        this.options = this.options.filter(item => item !== child);
+        child.parentElement = null;
     }
     append(...children) { this.children.push(...children); }
     reset() { this.resetCalled = true; }
@@ -72,7 +87,7 @@ async function start(fetch, confirm = () => true) {
         URL,
         window: { location: { host: 'gateway.example' }, confirm },
         Option: class {
-            constructor(text, value) { this.text = text; this.value = value; }
+            constructor(text, value) { this.text = text; this.value = value; this.parentElement = null; }
         },
         console,
     });
@@ -214,6 +229,20 @@ test('Lab Manager reports a failed relay separately from an empty source catalog
     assert.match(elements.get('lmCameraSourceStatus').textContent, /HTTP 503/);
     assert.doesNotMatch(elements.get('lmCameraSourceStatus').textContent, /No camera sources configured/);
     assert.equal(elements.get('lmCameraNetworkForm').hidden, false);
+});
+
+test('destination and Station selectors each retain the full physical lab catalog', async () => {
+    const elements = await start(async url => {
+        if (url === '/lab-admin/labs') return response(labs());
+        if (url === '/ops/cameras/sources') return response({ sources: [] }, 200, 'gateway.example');
+        throw new Error(`Unexpected fetch ${url}`);
+    });
+
+    const destinationOptions = elements.get('lmCameraLab').options;
+    const stationOptions = elements.get('lmCameraStationLab').options;
+    assert.deepEqual(destinationOptions.map(option => option.value), ['', '12/5']);
+    assert.deepEqual(stationOptions.map(option => option.value), ['', '12/5']);
+    assert.notEqual(destinationOptions[1], stationOptions[1], 'each select must own its option nodes');
 });
 
 test('camera source setup remains independent when the physical laboratory catalog is unavailable', async () => {
