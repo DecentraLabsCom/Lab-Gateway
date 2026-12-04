@@ -1,4 +1,5 @@
 import { cameraStats, qualityOf } from './guacamole-camera-quality.js';
+import { createCameraPanelPosition } from './guacamole-camera-panel-position.js';
 
 const root = '/guacamole/cameras/';
 const requestHeader = { 'X-Camera-Request': '1' };
@@ -193,7 +194,7 @@ function cameraPanel(cameras, maxProfile) {
     move.type = 'button';
     move.title = 'Move camera panel';
     move.setAttribute('aria-label', move.title);
-    const toggle = node('button', 'Cameras');
+    const toggle = node('button', 'Cameras', 'dlabs-camera-toggle');
     toggle.type = 'button';
     toggle.setAttribute('aria-expanded', 'false');
     toggle.setAttribute('aria-controls', 'dlabs-camera-content');
@@ -212,6 +213,7 @@ function cameraPanel(cameras, maxProfile) {
     panel.append(header, content, resize);
     const keyboardActions = new Map();
     const cameraKeys = new Set();
+    const position = createCameraPanelPosition(panel);
 
     function clamp() {
         const rectangle = panel.getBoundingClientRect();
@@ -275,11 +277,14 @@ function cameraPanel(cameras, maxProfile) {
         sizePanel();
     });
     toggle.addEventListener('click', () => {
+        const opening = content.hidden;
+        if (opening) position.rememberCollapsed();
         content.hidden = !content.hidden;
         resize.hidden = content.hidden;
         toggle.setAttribute('aria-expanded', String(!content.hidden));
         if (content.hidden) feeds.forEach(feed => { feed.details.open = false; feed.stop(); });
         sizePanel();
+        if (!opening && position.restoreCollapsed()) clamp();
     });
 
     function attach() {

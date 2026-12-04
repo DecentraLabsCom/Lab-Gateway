@@ -16,6 +16,19 @@
 
 .dlabs-camera-panel [hidden] { display: none; }
 .dlabs-camera-header { display: flex; padding: 2px; }
+.dlabs-camera-panel .dlabs-camera-header > .dlabs-camera-handle {
+    box-sizing: border-box;
+    flex: 0 0 66px;
+    width: 66px;
+    min-width: 66px;
+    max-width: 66px;
+    padding-inline: 5px;
+}
+.dlabs-camera-panel .dlabs-camera-toggle {
+    flex: 1 1 0;
+    min-width: 0;
+    text-align: center;
+}
 .dlabs-camera-panel button {
     background: transparent;
     border: 0;
