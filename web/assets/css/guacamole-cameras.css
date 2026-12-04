@@ -17,7 +17,7 @@
 .dlabs-camera-panel [hidden] { display: none; }
 .dlabs-camera-header,
 .dlabs-camera-footer {
-    background: rgba(25, 36, 45, 0.84);
+    background: rgba(25, 36, 45, 0.4);
     backdrop-filter: blur(6px);
 }
 .dlabs-camera-header { display: flex; padding: 2px; border-radius: 7px 7px 0 0; }
@@ -55,7 +55,7 @@
 .dlabs-camera-panel .dlabs-camera-handle { cursor: move; touch-action: none; }
 .dlabs-camera-panel .dlabs-camera-resize { display: block; margin-inline-start: auto; cursor: nwse-resize; }
 .dlabs-camera-panel .dlabs-camera-resize[hidden] { display: none; }
-.dlabs-camera-content { height: auto; overflow: auto; overscroll-behavior: contain; background: rgba(25, 36, 45, 0.42); }
+.dlabs-camera-content { height: auto; overflow: auto; overscroll-behavior: contain; background: rgba(25, 36, 45, 0.4); backdrop-filter: blur(2px); }
 .dlabs-camera-content details { padding: 4px 8px; border-top: 1px solid #536470; }
 .dlabs-camera-content summary { padding: 4px 0; cursor: pointer; overflow-wrap: anywhere; }
 .dlabs-camera-player { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 60vh; overflow: hidden; background: #000; }
