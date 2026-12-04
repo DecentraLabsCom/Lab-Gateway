@@ -276,9 +276,17 @@ function cameraPanel(cameras, maxProfile) {
         const fixedPanelHeight = header.offsetHeight + (footer.hidden ? 0 : footer.offsetHeight) + 24;
         const maxContentHeight = Math.max(0, innerHeight - fixedPanelHeight);
         content.style.maxHeight = `${maxContentHeight}px`;
-        content.style.height = panelHeight === null
-            ? 'auto'
-            : `${Math.min(maxContentHeight, panelHeight)}px`;
+        if (panelHeight === null) {
+            content.style.height = 'auto';
+        } else {
+            const previousHeight = content.style.height;
+            content.style.height = 'auto';
+            const naturalHeight = content.scrollHeight;
+            content.style.height = previousHeight;
+            const safetyMargin = 32;
+            const minimumHeight = Math.min(maxContentHeight, naturalHeight + safetyMargin);
+            content.style.height = `${Math.min(maxContentHeight, Math.max(minimumHeight, panelHeight))}px`;
+        }
         clamp();
     }
     gesture(resize, (rectangle, dx, dy, height) => {
@@ -347,7 +355,7 @@ function loadStyles() {
         styles = new Promise((resolve, reject) => {
             const stylesheet = node('link');
             stylesheet.rel = 'stylesheet';
-            stylesheet.href = '/assets/css/guacamole-cameras.css?v=camera-panel-layout-v4';
+            stylesheet.href = '/assets/css/guacamole-cameras.css?v=camera-panel-layout-v5';
             stylesheet.addEventListener('load', resolve, { once: true });
             stylesheet.addEventListener('error', () => {
                 stylesheet.remove();
