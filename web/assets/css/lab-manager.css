@@ -449,6 +449,17 @@ body {
     transition: border 0.2s ease, box-shadow 0.2s ease;
     font-family: inherit;
 }
+.field select {
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+    padding-right: 40px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0%200%2012%208'%3E%3Cpath d='M1%201.5%206%206.5%2011%201.5' fill='none' stroke='%239ab0c6' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 14px center;
+    background-size: 12px 8px;
+    cursor: pointer;
+}
 .field input[type="date"],
 .field input[type="time"],
 .field input[type="datetime-local"] {
@@ -981,6 +992,31 @@ body {
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
+}
+
+.camera-assignment-form {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: end;
+}
+
+.camera-assignment-form > div {
+    display: flex;
+    align-items: flex-end;
+}
+
+.camera-assignment-form .primary-btn {
+    min-height: 42px;
+    white-space: nowrap;
+}
+
+@media (max-width: 700px) {
+    .camera-assignment-form {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .camera-assignment-form > div .primary-btn {
+        width: 100%;
+    }
 }
 
 .mini-table {

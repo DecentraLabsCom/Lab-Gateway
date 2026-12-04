@@ -161,6 +161,55 @@ test('a Gateway IP camera is saved without selecting a lab and can be assigned s
     assert.equal(elements.get('lmCameraRows').children.length, 1);
 });
 
+test('the assignment form offers another source while cameras are already assigned', async () => {
+    const elements = await start(async url => {
+        if (url === '/lab-admin/labs') return response(labs());
+        if (url === '/ops/cameras/sources') return response({ sources: [
+            { id: 'drone-view', profiles: ['low'], origin: 'gateway' },
+            { id: 'pump-room', profiles: ['low', 'high'], origin: 'gateway' },
+        ] }, 200, 'gateway.example');
+        if (url === '/ops/cameras/labs/12/5') return response({ cameras: [
+            { id: 'drone-view', label: 'Lab View' },
+        ] });
+        throw new Error(`Unexpected fetch ${url}`);
+    });
+
+    const lab = elements.get('lmCameraLab');
+    lab.value = '12/5';
+    await lab.listeners.change();
+
+    const form = elements.get('lmCameraForm');
+    const source = elements.get('lmCameraSource');
+    assert.equal(form.hidden, false);
+    assert.deepEqual(source.options.map(option => option.value), ['', 'pump-room']);
+    assert.equal(source.disabled, false);
+    assert.equal(elements.get('lmCameraAssign').disabled, false);
+    assert.equal(elements.get('lmCameraRows').children[0].cells[0].textContent, 'Lab View');
+});
+
+test('the assignment form stays visible when all saved sources are already linked', async () => {
+    const elements = await start(async url => {
+        if (url === '/lab-admin/labs') return response(labs());
+        if (url === '/ops/cameras/sources') return response({ sources: [
+            { id: 'drone-view', profiles: ['low'], origin: 'gateway' },
+        ] }, 200, 'gateway.example');
+        if (url === '/ops/cameras/labs/12/5') return response({ cameras: [
+            { id: 'drone-view', label: 'Lab View' },
+        ] });
+        throw new Error(`Unexpected fetch ${url}`);
+    });
+
+    const lab = elements.get('lmCameraLab');
+    lab.value = '12/5';
+    await lab.listeners.change();
+
+    assert.equal(elements.get('lmCameraForm').hidden, false);
+    assert.equal(elements.get('lmCameraSource').disabled, true);
+    assert.equal(elements.get('lmCameraSource').options[0].text, 'All saved sources are already assigned');
+    assert.equal(elements.get('lmCameraAssign').disabled, true);
+    assert.match(elements.get('lmCameraAssignmentStatus').textContent, /Add another source above/);
+});
+
 test('a Station camera is saved as a source without assigning it to the Station laboratory', async () => {
     const calls = [];
     let sourceSaved = false;
@@ -297,6 +346,7 @@ test('the Gateway editor loads URLs on demand and updates only changed profiles'
     });
 
     const sourceRows = elements.get('lmCameraSourceRows').children;
+    assert.equal(elements.get('lmCameraSourceStatus').textContent, '', 'the saved-source count banner is omitted');
     const gatewayActions = sourceRows[0].cells[3].children;
     assert.deepEqual(gatewayActions.map(button => button.textContent), ['Edit', 'Delete']);
     assert.equal(sourceRows[1].cells[3].children.length, 0, 'Station sources cannot be edited from this form');

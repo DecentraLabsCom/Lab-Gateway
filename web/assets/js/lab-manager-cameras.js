@@ -1,5 +1,6 @@
 document.addEventListener('DOMContentLoaded', () => {
     const root = '/ops/cameras/';
+    const maximumCamerasPerLab = 6;
     const get = id => document.getElementById(`lmCamera${id}`);
     const sourceStatus = get('SourceStatus');
     const sourceTable = get('Sources');
@@ -137,7 +138,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } else if (!sources.length) {
             sourceStatus.textContent = 'No camera sources configured in this Gateway yet. Define an IP camera above or import one from a Lab Station below.';
         } else {
-            sourceStatus.textContent = `${sources.length} camera source${sources.length === 1 ? '' : 's'} saved in this Gateway. Assign them to laboratories in the second card.`;
+            sourceStatus.textContent = '';
         }
         updateAssignableSources();
     }
@@ -220,9 +221,20 @@ document.addEventListener('DOMContentLoaded', () => {
     function updateAssignableSources() {
         const available = sources.filter(item => !assignments.some(camera => camera.id === item.id));
         const selected = source.value;
-        source.replaceChildren(...available.map(item => new Option(item.id, item.id)));
+        const prompt = !lab.value ? 'Select a destination laboratory'
+            : assignments.length >= maximumCamerasPerLab ? 'Laboratory camera limit reached'
+                : !sources.length ? 'No saved camera sources'
+                    : !available.length ? 'All saved sources are already assigned'
+                        : 'Select an unassigned camera source';
+        source.replaceChildren(new Option(prompt, ''), ...available.map(item => new Option(item.id, item.id)));
         source.value = available.some(item => item.id === selected) ? selected : '';
-        form.hidden = !lab.value || !available.length;
+        const canAssign = Boolean(lab.value) && available.length > 0
+            && assignments.length < maximumCamerasPerLab && !busy;
+        source.disabled = !canAssign;
+        label.disabled = !canAssign;
+        assign.disabled = !canAssign;
+        form.hidden = !lab.value;
+        return available;
     }
 
     function renderAssignments() {
@@ -240,9 +252,13 @@ document.addEventListener('DOMContentLoaded', () => {
             row.insertCell().append(remove);
         }
         assignmentsTable.hidden = !assignments.length;
-        updateAssignableSources();
-        if (assignments.length) assignmentStatus.textContent = '';
-        else if (sourceError) assignmentStatus.textContent = sourceError;
+        const available = updateAssignableSources();
+        if (sourceError) assignmentStatus.textContent = sourceError;
+        else if (assignments.length >= maximumCamerasPerLab) {
+            assignmentStatus.textContent = 'This laboratory has reached the six-camera limit.';
+        } else if (assignments.length && sources.length && !available.length) {
+            assignmentStatus.textContent = 'All saved camera sources are already assigned here. Add another source above to assign an additional camera.';
+        } else if (assignments.length) assignmentStatus.textContent = '';
         else if (!sources.length) assignmentStatus.textContent = 'No saved camera sources are available to assign yet.';
         else assignmentStatus.textContent = 'No cameras are assigned to this laboratory.';
     }
@@ -368,7 +384,7 @@ document.addEventListener('DOMContentLoaded', () => {
             assignments = [];
             rows.replaceChildren();
             assignmentsTable.hidden = true;
-            form.hidden = true;
+            updateAssignableSources();
             assignmentStatus.textContent = catalogError || 'Select a destination laboratory to manage its assignments.';
             return;
         }
@@ -385,6 +401,9 @@ document.addEventListener('DOMContentLoaded', () => {
             assignments = [];
             rows.replaceChildren();
             assignmentsTable.hidden = true;
+            source.disabled = true;
+            label.disabled = true;
+            assign.disabled = true;
             assignmentStatus.textContent = errorMessage(error);
         }
     }
@@ -408,9 +427,9 @@ document.addEventListener('DOMContentLoaded', () => {
             assignmentStatus.textContent = errorMessage(error);
         } finally {
             lab.disabled = false;
-            assign.disabled = false;
             setRefreshDisabled(false);
             busy = false;
+            updateAssignableSources();
         }
     }
 
@@ -488,7 +507,7 @@ document.addEventListener('DOMContentLoaded', () => {
             await loadSources();
             sourceStatus.textContent = updating
                 ? `${camera} source updated. Unedited profiles were kept.`
-                : `${camera} source saved. Assign it to a destination laboratory in the second card.`;
+                : `${camera} source saved.`;
         } catch (error) {
             sourceStatus.textContent = errorMessage(error);
         } finally {
