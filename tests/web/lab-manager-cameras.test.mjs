@@ -274,7 +274,7 @@ test('an empty Station inventory is successful and is separate from the Gateway 
     assert.match(elements.get('lmCameraSourceStatus').textContent, /No camera sources configured/);
 });
 
-test('a Gateway source can be edited by profile while Station URLs remain hidden', async () => {
+test('the Gateway editor loads URLs on demand and updates only changed profiles', async () => {
     const calls = [];
     const elements = await start(async (url, options = {}) => {
         calls.push({ url, options });
@@ -283,6 +283,13 @@ test('a Gateway source can be edited by profile while Station URLs remain hidden
             { id: 'pump-room', profiles: ['low', 'high'], origin: 'gateway' },
             { id: 'workbench', profiles: ['low'], origin: 'station' },
         ] }, 200, 'gateway.example');
+        if (url === '/ops/cameras/sources/pump-room' && !options.method) return response({
+            camera: 'pump-room',
+            profiles: {
+                low: 'rtsp://operator:original-secret@192.168.20.44:554/live/sub',
+                high: 'rtsps://operator:original-secret@192.168.20.44:554/live/main',
+            },
+        });
         if (url === '/ops/cameras/network/pump-room' && options.method === 'PATCH') {
             return response({ camera: { id: 'pump-room', profiles: ['low', 'high'] } });
         }
@@ -295,8 +302,14 @@ test('a Gateway source can be edited by profile while Station URLs remain hidden
     assert.equal(sourceRows[1].cells[3].children.length, 0, 'Station sources cannot be edited from this form');
 
     await gatewayActions[0].listeners.click();
+    const detailRequest = calls.find(call => call.url === '/ops/cameras/sources/pump-room');
+    assert.equal(detailRequest.options.cache, 'no-store');
     assert.equal(elements.get('lmCameraNetworkId').value, 'pump-room');
     assert.equal(elements.get('lmCameraNetworkId').readOnly, true);
+    assert.equal(elements.get('lmCameraNetworkLow').value,
+        'rtsp://operator:original-secret@192.168.20.44:554/live/sub');
+    assert.equal(elements.get('lmCameraNetworkHigh').value,
+        'rtsps://operator:original-secret@192.168.20.44:554/live/main');
     assert.equal(elements.get('lmCameraNetworkLow').required, false);
     assert.equal(elements.get('lmCameraNetworkHigh').required, false);
     assert.equal(elements.get('lmCameraNetworkCancel').hidden, false);

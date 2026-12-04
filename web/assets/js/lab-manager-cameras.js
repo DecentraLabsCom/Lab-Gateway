@@ -35,6 +35,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let assignmentGeneration = 0;
     let busy = false;
     let editingSource = '';
+    let editingProfileValues = null;
 
     function setRefreshDisabled(disabled) {
         sourceRefresh.disabled = disabled;
@@ -143,6 +144,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function resetNetworkEditor() {
         editingSource = '';
+        editingProfileValues = null;
         networkForm.reset();
         networkId.value = '';
         networkId.readOnly = false;
@@ -154,21 +156,41 @@ document.addEventListener('DOMContentLoaded', () => {
         if (networkCancel) networkCancel.hidden = true;
     }
 
-    function editNetworkSource(camera) {
+    async function editNetworkSource(camera) {
         if (busy) return;
-        editingSource = camera;
-        networkForm.reset();
-        networkId.value = camera;
-        networkId.readOnly = true;
-        networkLow.value = '';
-        networkLow.required = false;
-        networkHigh.value = '';
-        networkHigh.required = false;
-        networkAdd.textContent = 'Update camera source';
-        if (networkCancel) networkCancel.hidden = false;
-        sourceStatus.textContent = `Editing ${camera}. Enter one or both replacement RTSP URLs; blank profiles will keep their saved URLs.`;
-        networkForm.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-        networkLow.focus();
+        busy = true;
+        setRefreshDisabled(true);
+        networkAdd.disabled = true;
+        if (networkCancel) networkCancel.disabled = true;
+        sourceStatus.textContent = `Loading ${camera} source details...`;
+        try {
+            const result = await request(`${root}sources/${encodeURIComponent(camera)}`);
+            if (result.camera !== camera || !result.profiles || typeof result.profiles.low !== 'string'
+                || (result.profiles.high !== undefined && typeof result.profiles.high !== 'string')) {
+                throw new Error('Camera source details could not be loaded.');
+            }
+            editingSource = camera;
+            editingProfileValues = { low: result.profiles.low, high: result.profiles.high || '' };
+            networkForm.reset();
+            networkId.value = camera;
+            networkId.readOnly = true;
+            networkLow.value = result.profiles.low;
+            networkLow.required = false;
+            networkHigh.value = result.profiles.high || '';
+            networkHigh.required = false;
+            networkAdd.textContent = 'Update camera source';
+            if (networkCancel) networkCancel.hidden = false;
+            sourceStatus.textContent = `Editing ${camera}. Change the RTSP profile URLs and save the source.`;
+            networkForm.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+            networkLow.focus();
+        } catch (error) {
+            sourceStatus.textContent = errorMessage(error);
+        } finally {
+            setRefreshDisabled(false);
+            networkAdd.disabled = false;
+            if (networkCancel) networkCancel.disabled = false;
+            busy = false;
+        }
     }
 
     async function deleteSource(camera) {
@@ -438,11 +460,16 @@ document.addEventListener('DOMContentLoaded', () => {
         const low = networkLow.value.trim();
         const high = networkHigh.value.trim();
         const profiles = {};
-        if (low) profiles.low = low;
-        if (high) profiles.high = high;
+        if (updating) {
+            if (low && low !== editingProfileValues?.low) profiles.low = low;
+            if (high && high !== editingProfileValues?.high) profiles.high = high;
+        } else {
+            if (low) profiles.low = low;
+            if (high) profiles.high = high;
+        }
         if (!camera || (updating ? !Object.keys(profiles).length : !profiles.low)) {
             sourceStatus.textContent = updating
-                ? 'Enter at least one RTSP profile URL to update.'
+                ? 'Change at least one RTSP profile URL before saving.'
                 : 'Enter a camera ID and low-profile RTSP URL.';
             return;
         }
@@ -478,6 +505,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     networkForm.addEventListener('submit', saveNetworkSource);
     if (networkCancel) networkCancel.addEventListener('click', () => {
+        if (busy) return;
         resetNetworkEditor();
         sourceStatus.textContent = 'Source edit canceled. The saved source was not changed.';
     });

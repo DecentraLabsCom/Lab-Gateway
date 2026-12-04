@@ -554,6 +554,21 @@ def create_app(relay, internal_key):
         return jsonify(sources=[{"id": camera, "profiles": profiles, "origin": origins.get(camera, "static")}
                                 for camera, profiles in sorted(relay.media.profiles().items())])
 
+    @app.get("/admin/sources/<camera>")
+    def source_for_edit(camera):
+        if not re.fullmatch(CAMERA_ID, camera):
+            abort(400)
+        sources = relay.managed_sources(camera)
+        if not sources:
+            if camera in relay.media.profiles():
+                return jsonify(error="Only Gateway-managed network camera sources can be edited.",
+                               code="CAMERA_SOURCE_NOT_GATEWAY_MANAGED"), 409
+            abort(404)
+        if relay.managed_source_origins().get(camera) != "gateway":
+            return jsonify(error="Only Gateway-managed network camera sources can be edited.",
+                           code="CAMERA_SOURCE_NOT_GATEWAY_MANAGED"), 409
+        return jsonify(camera=camera, profiles={profile: source for _, profile, source in sources})
+
     @app.delete("/admin/sources/<camera>")
     def delete_source(camera):
         if not re.fullmatch(CAMERA_ID, camera):

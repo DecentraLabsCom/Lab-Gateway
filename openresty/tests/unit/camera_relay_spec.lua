@@ -203,6 +203,19 @@ runner.describe("Camera relay signaling", function()
         runner.assert.equals("[]", printed[1])
     end)
 
+    runner.it("proxies the selected Gateway source details without caching RTSP credentials", function()
+        local body = [[{"camera":"pump-room","profiles":{"low":"rtsp://operator:secret@192.168.20.44/live"}}]]
+        local ngx, calls, _, printed = signal({
+            uri = "/ops/cameras/sources/pump-room",
+            relay_response = { status = 200, body = body, headers = { ["Content-Type"] = "application/json" } },
+        })
+        runner.assert.equals(200, ngx.status)
+        runner.assert.equals("no-store", ngx.header["Cache-Control"])
+        runner.assert.equals("http://camera-relay:8080/admin/sources/pump-room", calls[1].url)
+        runner.assert.equals("internal", calls[1].args.headers["X-Camera-Key"])
+        runner.assert.equals(body, printed[1])
+    end)
+
     runner.it("sends direct network camera registration only to the private relay", function()
         local ngx, calls, _, printed = signal({
             uri = "/ops/cameras/network",

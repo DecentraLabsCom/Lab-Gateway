@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Lab Manager - DecentraLabs</title>
-    <link rel="stylesheet" href="../assets/css/lab-manager.css?v=lab-manager-tabs-equal-width-v1-camera-lists-v1-camera-source-edit-v1">
+    <link rel="stylesheet" href="../assets/css/lab-manager.css?v=lab-manager-tabs-equal-width-v1-camera-lists-v1-camera-source-edit-v2">
     <link rel="stylesheet" href="../assets/css/auth-token-modal.css?v=auth-token-modal-svg-v2">
 </head>
 <body>
@@ -932,17 +932,10 @@
                                 <tbody id="lmCameraSourceRows"></tbody>
                             </table>
                         </div>
-                        <p class="hint camera-network-help">
-                            Use Edit to replace either RTSP profile on a Gateway source. Enter only the profile URLs you
-                            want to change; blank fields keep their saved URLs. Source URLs and credentials are never
-                            shown in this list. Delete removes a Gateway source and all its laboratory assignments;
-                            Station and static sources are protected.
-                        </p>
                         <div class="mt-3">
                             <h3>Define a Gateway-reachable IP camera</h3>
-                            <p class="hint camera-network-help">
-                                Configure and save a private IPv4 RTSP source here. You do not need to select a laboratory
-                                or have a Lab Station connected. Assign it to a laboratory in the second card.
+                            <p class="hint">
+                                Configure and save a private IPv4 RTSP source here. Assign it to a laboratory in the second card.
                             </p>
                             <form class="form-grid camera-network-form" id="lmCameraNetworkForm">
                                 <label class="field">
@@ -968,9 +961,9 @@
                         </div>
                         <div class="mt-3" id="lmCameraStationSection">
                             <h3>Import a camera source from Lab Station</h3>
-                            <p class="hint camera-network-help">
-                                This is only needed for USB cameras or cameras reachable only from a Station. Saving the
-                                source does not assign it to a laboratory; the destination is selected in the second card.
+                            <p class="hint">
+                                This is only needed for USB cameras or cameras reachable only from a Station. The destination
+                                is selected in the second card.
                             </p>
                             <label class="field">
                                 <span>Source Station's physical laboratory</span>
@@ -1663,7 +1656,7 @@
 
     <script src="../assets/js/auth-token-handler.js?v=auth-token-modal-svg-v2"></script>
     <script src="../assets/js/lab-manager-tabs.js?v=lab-manager-tabs-v3"></script>
-    <script src="../assets/js/lab-manager-cameras.js?v=8"></script>
+    <script src="../assets/js/lab-manager-cameras.js?v=9"></script>
     <script src="../assets/js/lab-manager-income.js?v=lab-manager-income-v1"></script>
     <script src="../assets/js/core/state.js?v=lab-manager-state-v1"></script>
     <script src="../assets/js/core/api-client.js?v=lab-manager-api-client-v1"></script>

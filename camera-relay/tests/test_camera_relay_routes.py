@@ -180,6 +180,42 @@ def test_lab_manager_saves_a_gateway_reachable_ip_camera_without_a_lab_assignmen
     assert source["origin"] == "gateway"
 
 
+def test_source_editor_returns_gateway_urls_only_to_authenticated_no_store_requests(service):
+    _, client, admin, _, _ = service
+    low = "rtsp://operator:low-secret@192.168.20.44:554/live/sub"
+    high = "rtsps://operator:high-secret@192.168.20.44:554/live/main"
+    assert client.post("/admin/network", json={
+        "camera": "pump-room",
+        "profiles": {"low": low, "high": high},
+    }, headers=admin).status_code == 201
+
+    unauthorized = client.get("/admin/sources/pump-room")
+    response = client.get("/admin/sources/pump-room", headers=admin)
+    inventory = client.get("/admin/sources", headers=admin).json["sources"]
+    listed_source = next(item for item in inventory if item["id"] == "pump-room")
+
+    assert unauthorized.status_code == 401
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json == {"camera": "pump-room", "profiles": {"low": low, "high": high}}
+    assert listed_source == {"id": "pump-room", "profiles": ["low", "high"], "origin": "gateway"}
+
+
+def test_source_editor_refuses_station_static_and_missing_sources(service):
+    _, client, admin, _, _ = service
+    assert client.post("/admin/import", json=station_import_payload(), headers=admin).status_code == 201
+
+    station = client.get("/admin/sources/workbench", headers=admin)
+    static = client.get("/admin/sources/bench", headers=admin)
+    missing = client.get("/admin/sources/no-camera", headers=admin)
+
+    assert station.status_code == 409
+    assert station.json["code"] == "CAMERA_SOURCE_NOT_GATEWAY_MANAGED"
+    assert static.status_code == 409
+    assert static.json["code"] == "CAMERA_SOURCE_NOT_GATEWAY_MANAGED"
+    assert missing.status_code == 404
+
+
 def test_gateway_source_edit_updates_only_submitted_profiles_and_never_returns_urls(service):
     relay, client, admin, _, _ = service
     original_low = "rtsp://operator:original-secret@192.168.20.44:554/live/sub"

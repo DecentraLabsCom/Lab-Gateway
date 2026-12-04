@@ -968,10 +968,6 @@ body {
     max-width: 220px;
 }
 
-.camera-network-help {
-    max-width: 760px;
-}
-
 .camera-network-url {
     grid-column: 1 / -1;
 }
