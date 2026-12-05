@@ -65,10 +65,12 @@ camera assignments on each access Gateway.
    | `udp` (default) | HTTPS signaling and UDP 8189 video | Set `CAMERA_RELAY_BIND_ADDRESS` and `CAMERA_RELAY_PUBLIC_HOSTS` as needed, and allow UDP 8189 to reach the Gateway. |
    | `turn` | HTTPS and TURN/TLS on shared TCP 443 | Set a separate `CAMERA_TURN_HOST` DNS name on the Gateway's public IP and provide a trusted certificate for it. OpenResty uses SNI to direct connections to HTTPS or TURN. |
 
-   The panel tries the selected WebRTC transport first. If the high profile
-   fails, it retries with `low`; if low-profile WebRTC fails (or the browser
-   has no WebRTC support), it switches to LL-HLS over HTTPS. **Retry** starts
-   again with the selected WebRTC transport, keeping LL-HLS as fallback.
+   The panel starts with WebRTC and profile `low`, then may upgrade to `high`
+   when quality is good. If an active high-profile WebRTC stream has poor
+   quality, it downgrades to WebRTC `low`. If WebRTC cannot connect, the panel
+   switches directly to LL-HLS over HTTPS using the same profile (`high` or
+   `low`). A browser without WebRTC starts with LL-HLS `low`. **Retry** starts
+   again with the selected WebRTC transport and profile `low`.
 
    For `turn`, point the TURN hostname directly at the Gateway, without an
    HTTP-only proxy. Both `HTTPS_PORT` and `OPENRESTY_BIND_HTTPS_PORT` must be
@@ -82,8 +84,10 @@ camera assignments on each access Gateway.
    Compose keeps the UDP 8189 mapping for the default mode, but the relay does
    not listen on it in `turn` mode. Setup binds that unused mapping to
    `127.0.0.1` when TURN is selected.
-   HLS is served through the existing HTTPS endpoint in either mode and uses
-   the `low` camera profile. The Gateway checks the reservation and camera assignment for each playlist or
+   TURN carries the selected WebRTC profile (`high` or `low`); it changes the
+   network transport, not the camera quality. HLS is served through the
+   existing HTTPS endpoint in either mode and supports both camera profiles.
+   The Gateway checks the reservation and camera assignment for each playlist or
    fragment request; MediaMTX's HLS listener stays on loopback. The fallback
    helps when the viewer's network blocks the selected WebRTC path. It cannot
    restore playback when the camera or its RTSP source is unavailable.

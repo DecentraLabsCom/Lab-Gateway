@@ -180,11 +180,6 @@ class CameraFeed {
 
     failed(state) {
         if (this.current !== state || state.switching) return;
-        if (state.profile === 'high') {
-            this.upgradeAfter = Date.now() + 45000;
-            void this.start('low');
-            return;
-        }
         if (state.transport === 'webrtc' && this.hlsFallback) {
             this.fallbackToHls(state);
             return;

@@ -517,11 +517,12 @@ Gateway:
 Low-Latency HLS is always enabled over the Gateway's existing HTTPS
 connection. The browser switches to it automatically if WebRTC is unavailable
 or playback fails; it needs no additional DNS name or viewer-facing port and
-uses the `low` camera profile. After a high-profile WebRTC failure, the panel
-first retries WebRTC with `low`; after a low-profile failure it switches to
-HLS. **Retry** restarts with the selected UDP or TURN transport. This can work
-around a blocked UDP/TURN path, but cannot restore a camera whose RTSP source is
-unavailable.
+uses the same profile that failed (`high` or `low`). This can work around a
+blocked UDP/TURN path. If WebRTC `high` is connected but quality is poor, the
+panel downgrades to WebRTC `low`; if WebRTC cannot connect, it switches
+directly to HLS and keeps the profile. TURN can also carry either profile.
+**Retry** starts again with WebRTC `low` over the selected UDP or TURN
+transport. HLS cannot restore a camera whose RTSP source is unavailable.
 
 If an existing `.env` still sets `CAMERA_RELAY_TRANSPORT=hls`, change it to
 `udp` or `turn`. The setup script migrates that old selection to `udp` when you

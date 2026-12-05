@@ -131,9 +131,10 @@ El script te guía automáticamente por los siguientes pasos:
    También pregunta si se activa el soporte de cámaras. Si se activa, crea el
    archivo privado de MediaMTX solo si no existe, pregunta por el transporte
    principal de cámara (UDP o TURN/TLS) y configura sus ajustes de red. El
-   panel prueba primero WebRTC, baja al perfil `low` si falla el perfil alto y
-   después usa LL-HLS sobre HTTPS si también falla WebRTC con perfil bajo.
-   **Retry** vuelve a empezar con el transporte seleccionado. Guarda el perfil
+   panel usa LL-HLS sobre HTTPS directamente si WebRTC no logra conectar,
+   conservando el perfil que falló. Si WebRTC `high` conecta pero su calidad es
+   mala, baja a WebRTC `low`. **Retry** vuelve a empezar con WebRTC `low` y el
+   transporte seleccionado. Guarda el perfil
    `cameras` para que futuras ejecuciones de `docker compose up -d` incluyan el relay. En modo UDP, permite o reenvía UDP
    8189 en el firewall del host/red por separado.
 6. **Ofrece Cloudflare Tunnel** y arranca los servicios de Compose elegidos.

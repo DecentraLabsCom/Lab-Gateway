@@ -1484,7 +1484,7 @@ if [ "$camera_relay_enabled" = true ]; then
         camera_transport_default=udp
     fi
     echo "udp: primary WebRTC on UDP 8189 | turn: primary WebRTC via TURN/TLS on shared TCP 443"
-    echo "A failed high profile retries low; if low WebRTC fails, the panel uses LL-HLS. Retry starts again with UDP/TURN."
+    echo "If WebRTC cannot connect, the panel switches directly to LL-HLS on the same profile. A connected high profile with poor quality downgrades to low. Retry starts again with UDP/TURN."
     read -p "Camera transport [${camera_transport_default}]: " camera_transport
     camera_transport="$(printf '%s' "${camera_transport:-$camera_transport_default}" | tr '[:upper:]' '[:lower:]')"
     case "$camera_transport" in

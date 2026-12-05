@@ -536,7 +536,7 @@ if "!camera_relay_enabled!"=="1" (
         set "camera_transport_default=udp"
     )
     echo udp: primary WebRTC on UDP 8189 / turn: primary WebRTC via TURN/TLS on shared TCP 443
-    echo A failed high profile retries low; if low WebRTC fails, the panel uses LL-HLS. Retry starts again with UDP/TURN.
+    echo If WebRTC cannot connect, the panel switches directly to LL-HLS on the same profile. A connected high profile with poor quality downgrades to low. Retry starts again with UDP/TURN.
     set "camera_transport="
     set /p "camera_transport=Camera transport [!camera_transport_default!]: "
     if not defined camera_transport set "camera_transport=!camera_transport_default!"
