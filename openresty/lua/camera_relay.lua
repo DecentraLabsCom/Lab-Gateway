@@ -18,13 +18,33 @@ local config = ngx.shared.config
 local gateway_id = config:get("gateway_id") or ""
 local origin = ngx.var.http_origin
 
-local function log_unavailable(reason, target, status)
+local function classify_transport_error(err)
+    local detail = tostring(err or ""):lower()
+    if detail == "" then
+        return "unknown"
+    elseif detail:find("timeout", 1, true) or detail:find("timed out", 1, true) then
+        return "timeout"
+    elseif detail:find("refused", 1, true) then
+        return "connection-refused"
+    elseif detail:find("host not found", 1, true) or detail:find("name resolution", 1, true)
+        or detail:find("no resolver", 1, true) then
+        return "dns-resolution"
+    elseif detail:find("closed", 1, true) then
+        return "connection-closed"
+    end
+    return "transport-error"
+end
+
+local function log_unavailable(reason, target, status, transport)
     local message = "camera signaling 503 reason=" .. reason
     if status ~= nil then
         message = message .. " status=" .. tostring(status)
     end
     if target then
         message = message .. " target=" .. target
+    end
+    if transport then
+        message = message .. " transport=" .. transport
     end
     ngx.log(ngx.ERR, message .. " route=" .. route .. " method=" .. method)
 end
@@ -52,7 +72,7 @@ local function authorize_reservation(ctx)
     local internal_header = os.getenv("OPS_INTERNAL_AUTH_HEADER") or "X-Ops-Internal-Token"
     local ops = http.new()
     ops:set_timeouts(1000, 1000, 4000)
-    local response = ops:request_uri(ops_url:gsub("/+$", "") .. "/api/camera-reservation", {
+    local response, err = ops:request_uri(ops_url:gsub("/+$", "") .. "/api/camera-reservation", {
         method = "GET",
         query = { reservation = ctx.jwt_reservation_key, lab = ctx.jwt_lab_id },
         headers = { [internal_header] = key },
@@ -66,7 +86,12 @@ local function authorize_reservation(ctx)
     if response and response.status == 403 then
         return 403
     end
-    log_unavailable("reservation-check", "ops-worker", response and response.status or "no-response")
+    local transport
+    if not response then
+        transport = classify_transport_error(err)
+    end
+    log_unavailable("reservation-check", "ops-worker", response and response.status or "no-response",
+        transport)
     return 503
 end
 
@@ -110,7 +135,7 @@ if body then
 end
 local client = http.new()
 client:set_timeouts(1000, 1000, 10000)
-local response = client:request_uri(upstream_url, {
+local response, err = client:request_uri(upstream_url, {
     method = method,
     headers = headers,
     body = body,
@@ -118,7 +143,8 @@ local response = client:request_uri(upstream_url, {
     keepalive_pool = 8,
 })
 if not response then
-    log_unavailable("upstream-no-response", station_route and "ops-worker" or "camera-relay")
+    log_unavailable("upstream-no-response", station_route and "ops-worker" or "camera-relay", nil,
+        classify_transport_error(err))
     return ngx.exit(503)
 end
 if response.status >= 500 then

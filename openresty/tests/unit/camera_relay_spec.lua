@@ -42,10 +42,10 @@ local function signal(options)
                     request_uri = function(_, url, args)
                         calls[#calls + 1] = { url = url, args = args }
                         if url:find("/api/camera-reservation", 1, true) then
-                            if options.booking_unavailable then return nil end
+                            if options.booking_unavailable then return nil, options.booking_error end
                             return { status = options.booking_status or 204 }
                         end
-                        if options.relay_unavailable then return nil end
+                        if options.relay_unavailable then return nil, options.relay_error end
                         return options.relay_response or {
                             status = 200, body = "{}", headers = { ["Content-Type"] = "application/json" }
                         }
@@ -135,7 +135,7 @@ runner.describe("Camera relay signaling", function()
         runner.assert.equals(503, ngx._exit_code)
         runner.assert.equals(1, #calls)
         runner.assert.equals(true, ngx._logs[1].message:find(
-            "camera signaling 503 reason=reservation-check status=500 route=peer-lease method=POST", 1, true) ~= nil)
+            "camera signaling 503 reason=reservation-check status=500 target=ops-worker route=peer-lease method=POST", 1, true) ~= nil)
         runner.assert.equals(false, ngx._logs[1].message:find("aaaaaaaa", 1, true) ~= nil)
     end)
 
@@ -144,7 +144,7 @@ runner.describe("Camera relay signaling", function()
             uri = "/guacamole/cameras/peers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" })
         runner.assert.equals(503, ngx._exit_code)
         runner.assert.equals(true, ngx._logs[1].message:find(
-            "camera signaling 503 reason=reservation-check status=no-response route=peer-lease method=POST", 1, true) ~= nil)
+            "camera signaling 503 reason=reservation-check status=no-response target=ops-worker transport=unknown route=peer-lease method=POST", 1, true) ~= nil)
     end)
 
     runner.it("requires the internal service key before proxying", function()
@@ -161,7 +161,26 @@ runner.describe("Camera relay signaling", function()
         runner.assert.equals(503, ngx._exit_code)
         runner.assert.equals(1, #calls)
         runner.assert.equals(true, ngx._logs[1].message:find(
-            "camera signaling 503 reason=upstream-no-response target=camera-relay route=peer-lease method=POST", 1, true) ~= nil)
+            "camera signaling 503 reason=upstream-no-response target=camera-relay transport=unknown route=peer-lease method=POST", 1, true) ~= nil)
+    end)
+
+    runner.it("classifies transport failures without logging raw client error details", function()
+        for _, case in ipairs({
+            { error = "connection refused for http://camera-relay:8080/private-path", category = "connection-refused" },
+            { error = "read timed out for secret-bearing request", category = "timeout" },
+            { error = "host not found: camera-relay", category = "dns-resolution" },
+            { error = "unexpected socket failure", category = "transport-error" },
+        }) do
+            local ngx = signal({ reserved = true, cached = true, relay_unavailable = true,
+                relay_error = case.error, method = "POST",
+                uri = "/guacamole/cameras/peers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" })
+            runner.assert.equals(503, ngx._exit_code)
+            runner.assert.equals(true, ngx._logs[1].message:find(
+                "camera signaling 503 reason=upstream-no-response target=camera-relay transport=" .. case.category,
+                1, true) ~= nil)
+            runner.assert.equals(false, ngx._logs[1].message:find(case.error, 1, true) ~= nil)
+            runner.assert.equals(false, ngx._logs[1].message:find("aaaaaaaa", 1, true) ~= nil)
+        end
     end)
 
     runner.it("logs an upstream service error without exposing the response body", function()
