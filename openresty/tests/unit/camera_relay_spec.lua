@@ -371,6 +371,24 @@ runner.describe("Camera relay signaling", function()
         runner.assert.equals("5", calls[1].args.headers["X-Camera-Connection"])
     end)
 
+    runner.it("forwards bodyless peer renewals with an explicit empty POST body", function()
+        local ngx, calls = signal({
+            reserved = true,
+            cached = true,
+            method = "POST",
+            header = "1",
+            uri = "/guacamole/cameras/peers/peer-id",
+            relay_response = { status = 200, body = '{"maxProfile":"high"}', headers = {
+                ["Content-Type"] = "application/json",
+            } },
+        })
+        runner.assert.equals(200, ngx.status)
+        runner.assert.equals(1, #calls)
+        runner.assert.equals("POST", calls[1].args.method)
+        runner.assert.equals("", calls[1].args.body)
+        runner.assert.equals(nil, calls[1].args.headers["Content-Type"])
+    end)
+
     runner.it("does not return a response body for no-content relay responses", function()
         local ngx, _, _, printed = signal({
             uri = "/ops/cameras/labs/12/5/workbench",

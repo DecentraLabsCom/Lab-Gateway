@@ -178,7 +178,7 @@ def test_offer_validates_status_and_resource_location(monkeypatch):
     assert media.offer("cam-desk-low", b"offer") == (b"answer", valid_headers.get_all("Location")[0])
 
     monkeypatch.setattr(MediaMTX, "exchange", staticmethod(lambda *_a, **_kw: (503, Headers(), b"")))
-    with pytest.raises(MediaError, match="did not accept"):
+    with pytest.raises(MediaError, match="rejected WebRTC offer path=cam-desk-low status=503"):
         media.offer("cam-desk-low", b"offer")
 
     bad_location = Headers({"Location": ["/other/path/12345678-1234-1234-1234-123456789abc"]})

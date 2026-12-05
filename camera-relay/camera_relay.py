@@ -85,7 +85,9 @@ class MediaMTX:
                     raise MediaError("Oversized local media response")
                 return response.status, response.headers, content
             except (OSError, HTTPException) as exc:
-                raise MediaError("Local media endpoint is unavailable") from exc
+                raise MediaError(
+                    f"Local media endpoint on port {port} is unavailable ({type(exc).__name__})"
+                ) from exc
 
     def profiles(self):
         with self.lock:
@@ -96,7 +98,7 @@ class MediaMTX:
             while True:
                 status, _, body = self.exchange(9997, "GET", f"/v3/config/paths/list?page={page}", max_bytes=1048576)
                 if status != 200:
-                    raise MediaError("Local media catalog could not be read")
+                    raise MediaError(f"Local media catalog returned status {status}")
                 payload = json.loads(body)
                 for item in payload["items"] or []:
                     match = SOURCE_PATH.fullmatch(item["name"])
@@ -158,7 +160,7 @@ class MediaMTX:
         endpoint = f"/{path}/whep"
         status, headers, answer = self.exchange(8889, "POST", endpoint, sdp, {"Content-Type": "application/sdp"})
         if status != 201:
-            raise MediaError("Camera did not accept the WebRTC offer")
+            raise MediaError(f"MediaMTX rejected WebRTC offer path={path} status={status}")
         location = headers.get("Location", "")
         if not re.fullmatch(re.escape(endpoint) + r"/[a-f0-9-]{36}", location):
             raise MediaError("Local media server returned an invalid session resource")
@@ -545,7 +547,8 @@ def create_app(relay, internal_key):
         return response
 
     @app.errorhandler(MediaError)
-    def media_unavailable(_error):
+    def media_unavailable(error):
+        logging.warning("Camera media request failed: %s", error)
         return jsonify(error="Camera relay or source is unavailable."), 503
 
     @app.get("/admin/sources")

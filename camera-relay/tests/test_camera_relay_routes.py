@@ -555,7 +555,7 @@ def test_offer_rejects_wrong_content_type_non_video_sdp_and_large_body(service):
     assert offer(client, viewer, data=b"v=0\r\nm=video 9 RTP\r\n" + b"a" * (49 * 1024)).status_code == 413
 
 
-def test_media_failure_cleans_up_peer_and_returns_service_unavailable(service):
+def test_media_failure_cleans_up_peer_and_returns_service_unavailable(service, caplog):
     relay, client, _, viewer, _ = service
     relay.media.offer = lambda *_args: (_ for _ in ()).throw(MediaError("offline"))
 
@@ -564,6 +564,7 @@ def test_media_failure_cleans_up_peer_and_returns_service_unavailable(service):
     assert response.status_code == 503
     assert response.json == {"error": "Camera relay or source is unavailable."}
     assert relay.peers == {}
+    assert "Camera media request failed: offline" in caplog.text
 
 
 @pytest.mark.parametrize("peer_count,session_count", [(camera_relay.MAX_PEERS, 0), (0, camera_relay.MAX_PEERS_PER_SESSION)])

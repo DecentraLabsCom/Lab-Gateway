@@ -152,8 +152,12 @@ end
 
 ngx.req.read_body()
 local body = ngx.req.get_body_data()
-if body then
+if body ~= nil then
     headers["Content-Type"] = ngx.var.content_type
+elseif method == "POST" then
+    -- lua-resty-http rejects POST requests whose body is nil. Peer lease
+    -- renewals intentionally have no payload, so proxy them as an empty body.
+    body = ""
 end
 local client = http.new()
 client:set_timeouts(1000, 1000, 10000)
