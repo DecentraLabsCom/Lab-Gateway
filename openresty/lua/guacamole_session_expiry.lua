@@ -8,6 +8,7 @@ ngx.header["Content-Type"] = "application/javascript; charset=utf-8"
 ngx.header["Cache-Control"] = "no-store"
 
 local marketplace_literal = cjson.encode(marketplace_url)
+local gateway_time_literal = cjson.encode(ngx.time())
 if not marketplace_literal or not marketplace_url:match("^https?://") then
     ngx.say("void 0;")
     return
@@ -50,9 +51,17 @@ ngx.print([[
         return;
     }
 
+    // Use Gateway time rather than the browser wall clock, and leave before
+    // the 10-second session-revocation sweep can show Guacamole's logout UI.
+    const gatewayNowMs = ]] .. gateway_time_literal .. [[ * 1000;
+    if (!Number.isFinite(gatewayNowMs)) {
+        return;
+    }
+    const returnAtMs = Date.now() + Math.max(0, expiresAtMs - gatewayNowMs - 12000);
+
     const marketplaceUrl = ]] .. marketplace_literal .. [[;
     const returnToMarketplace = function () {
-        const remainingMs = expiresAtMs - Date.now();
+        const remainingMs = returnAtMs - Date.now();
         if (remainingMs <= 0) {
             try {
                 sessionStorage.removeItem(expiryStorageKey);
