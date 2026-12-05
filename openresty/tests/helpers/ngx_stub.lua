@@ -131,8 +131,12 @@ local function new(opts)
         return status
     end
 
-    function ngx_stub.log(_, level, message)
-        logs[#logs + 1] = { level = level, message = tostring(message) }
+    function ngx_stub.log(level, ...)
+        local parts = {}
+        for index = 1, select("#", ...) do
+            parts[index] = tostring(select(index, ...))
+        end
+        logs[#logs + 1] = { level = level, message = table.concat(parts) }
     end
 
     ngx_stub._logs = logs

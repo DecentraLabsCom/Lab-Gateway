@@ -26,16 +26,33 @@ local function classify_transport_error(err)
         return "timeout"
     elseif detail:find("refused", 1, true) then
         return "connection-refused"
+    elseif detail:find("reset", 1, true) then
+        return "connection-reset"
     elseif detail:find("host not found", 1, true) or detail:find("name resolution", 1, true)
         or detail:find("no resolver", 1, true) then
         return "dns-resolution"
+    elseif detail:find("network unreachable", 1, true) or detail:find("no route to host", 1, true) then
+        return "network-unreachable"
+    elseif detail:find("failed to connect", 1, true) or detail:find("connect() failed", 1, true) then
+        return "connect-failed"
     elseif detail:find("closed", 1, true) then
         return "connection-closed"
     end
     return "transport-error"
 end
 
-local function log_unavailable(reason, target, status, transport)
+local function safe_transport_detail(err)
+    local detail = tostring(err or "unspecified")
+    detail = detail:gsub("https?://[^%s]+", "<upstream>")
+    detail = detail:gsub("[a-fA-F0-9][a-fA-F0-9][a-fA-F0-9][a-fA-F0-9]+", function(value)
+        return #value >= 24 and "<id>" or value
+    end)
+    detail = detail:gsub("%c", " "):gsub("%s+", " ")
+    detail = detail:sub(1, 120)
+    return detail
+end
+
+local function log_unavailable(reason, target, status, transport, transport_detail)
     local message = "camera signaling 503 reason=" .. reason
     if status ~= nil then
         message = message .. " status=" .. tostring(status)
@@ -45,6 +62,9 @@ local function log_unavailable(reason, target, status, transport)
     end
     if transport then
         message = message .. " transport=" .. transport
+    end
+    if transport_detail then
+        message = message .. " transport_detail=" .. transport_detail
     end
     ngx.log(ngx.ERR, message .. " route=" .. route .. " method=" .. method)
 end
@@ -87,11 +107,13 @@ local function authorize_reservation(ctx)
         return 403
     end
     local transport
+    local transport_detail
     if not response then
         transport = classify_transport_error(err)
+        transport_detail = safe_transport_detail(err)
     end
     log_unavailable("reservation-check", "ops-worker", response and response.status or "no-response",
-        transport)
+        transport, transport_detail)
     return 503
 end
 
@@ -144,7 +166,7 @@ local response, err = client:request_uri(upstream_url, {
 })
 if not response then
     log_unavailable("upstream-no-response", station_route and "ops-worker" or "camera-relay", nil,
-        classify_transport_error(err))
+        classify_transport_error(err), safe_transport_detail(err))
     return ngx.exit(503)
 end
 if response.status >= 500 then

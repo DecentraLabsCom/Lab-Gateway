@@ -4,9 +4,6 @@ local ngx_factory = require "tests.helpers.ngx_stub"
 local function signal(options)
     local calls = {}
     local ngx = ngx_factory.new({ method = options.method or "GET" })
-    ngx.log = function(level, message)
-        ngx._logs[#ngx._logs + 1] = { level = level, message = tostring(message) }
-    end
     ngx.var.uri = options.uri or "/guacamole/cameras/feeds/workbench/low"
     ngx.var.http_host = "gateway.example"
     ngx.var.http_origin = options.origin
@@ -18,9 +15,7 @@ local function signal(options)
     ngx.shared.camera_reservations = ngx_factory.new_shared_dict()
     if options.cached then ngx.shared.camera_reservations:set("12:booking", true) end
     if options.ops_api_url then ngx.shared.config:set("ops_api_url", options.ops_api_url) end
-    local printed = {}
     ngx.req.get_body_data = function() return options.body end
-    ngx.print = function(value) printed[#printed + 1] = value end
 
     local modules = {
         ["modules.access_handler"] = {
@@ -70,7 +65,7 @@ local function signal(options)
         require = function(name) return modules[name] or require(name) end,
     }, { __index = _G }))
     chunk()
-    return ngx, calls, ngx.shared.camera_reservations, printed
+    return ngx, calls, ngx.shared.camera_reservations, ngx._print_output
 end
 
 runner.describe("Camera relay signaling", function()
@@ -166,10 +161,15 @@ runner.describe("Camera relay signaling", function()
 
     runner.it("classifies transport failures without logging raw client error details", function()
         for _, case in ipairs({
-            { error = "connection refused for http://camera-relay:8080/private-path", category = "connection-refused" },
-            { error = "read timed out for secret-bearing request", category = "timeout" },
-            { error = "host not found: camera-relay", category = "dns-resolution" },
-            { error = "unexpected socket failure", category = "transport-error" },
+            { error = "connection refused for http://camera-relay:8080/private-path",
+                category = "connection-refused", detail = "connection refused for <upstream>" },
+            { error = "read timed out for upstream socket", category = "timeout",
+                detail = "read timed out for upstream socket" },
+            { error = "host not found: camera-relay", category = "dns-resolution",
+                detail = "host not found: camera-relay" },
+            { error = "connection reset by peer while requesting http://camera-relay:8080/viewer/peers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?token=private",
+                category = "connection-reset", detail = "connection reset by peer while requesting <upstream>" },
+            { error = "unexpected socket failure", category = "transport-error", detail = "unexpected socket failure" },
         }) do
             local ngx = signal({ reserved = true, cached = true, relay_unavailable = true,
                 relay_error = case.error, method = "POST",
@@ -178,8 +178,10 @@ runner.describe("Camera relay signaling", function()
             runner.assert.equals(true, ngx._logs[1].message:find(
                 "camera signaling 503 reason=upstream-no-response target=camera-relay transport=" .. case.category,
                 1, true) ~= nil)
-            runner.assert.equals(false, ngx._logs[1].message:find(case.error, 1, true) ~= nil)
+            runner.assert.equals(true, ngx._logs[1].message:find("transport_detail=" .. case.detail, 1, true) ~= nil)
             runner.assert.equals(false, ngx._logs[1].message:find("aaaaaaaa", 1, true) ~= nil)
+            runner.assert.equals(false, ngx._logs[1].message:find("private", 1, true) ~= nil)
+            runner.assert.equals(false, ngx._logs[1].message:find("http://", 1, true) ~= nil)
         end
     end)
 
