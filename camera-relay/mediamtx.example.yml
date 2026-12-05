@@ -16,15 +16,20 @@ api: true
 apiAddress: 127.0.0.1:9997
 rtsp: false
 rtmp: false
-hls: false
+hls: true
+hlsAddress: 127.0.0.1:8888
+hlsVariant: lowLatency
+# MediaMTX HLS stays private; the relay injects this runtime secret after
+# checking the viewer's reservation and camera assignment.
+hlsCDNSecret: ""
 srt: false
 moq: false
 webrtc: true
 webrtcAddress: 127.0.0.1:8889
 webrtcLocalUDPAddress: :8189
 webrtcIPsFromInterfaces: false
-# Set CAMERA_RELAY_PUBLIC_HOSTS in the Gateway .env. If UDP is not reachable,
-# configure a TURN server with short-lived credentials here.
+# Set CAMERA_RELAY_PUBLIC_HOSTS in the Gateway .env for UDP mode. In TURN mode,
+# the Gateway supplies short-lived TURN credentials to the viewer.
 webrtcICEServers2: []
 
 pathDefaults:

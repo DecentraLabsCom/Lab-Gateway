@@ -28,9 +28,10 @@ function collectCandidates(peer) {
 }
 
 class CameraFeed {
-    constructor(camera, maxProfile) {
+    constructor(camera, maxProfile, hlsFallback) {
         this.camera = camera;
         this.maxProfile = maxProfile;
+        this.hlsFallback = hlsFallback;
         this.current = null;
         this.upgradeAfter = 0;
         this.details = node('details');
@@ -59,8 +60,14 @@ class CameraFeed {
         if (!state) return;
         clearTimeout(state.timer);
         clearTimeout(state.connectTimer);
+        state.mediaEvents?.abort();
+        state.hls?.destroy();
         state.peer?.close();
         this.video.srcObject = null;
+        if (state.mediaEvents) {
+            this.video.removeAttribute('src');
+            this.video.load();
+        }
         if (state.location) this.release(state.location);
     }
 
@@ -77,10 +84,23 @@ class CameraFeed {
             return;
         }
         this.status.textContent = 'Connecting…';
-        const state = { profile, goodSamples: 0 };
+        const state = {
+            profile,
+            goodSamples: 0,
+            transport: !window.RTCPeerConnection && this.hlsFallback ? 'hls' : 'webrtc',
+        };
         this.current = state;
         const endpoint = `${root}feeds/${this.camera.id}/${profile}`;
         try {
+            if (state.transport === 'hls') {
+                try {
+                    await this.startHls(state);
+                } catch {
+                    this.failed(state);
+                }
+                return;
+            }
+            if (!window.RTCPeerConnection) throw new Error('WebRTC unavailable');
             const options = await fetch(endpoint, { signal: AbortSignal.timeout(10000) });
             if (!options.ok) throw new Error('Camera unavailable');
             const configuration = await options.json();
@@ -99,11 +119,11 @@ class CameraFeed {
                     clearTimeout(state.connectTimer);
                     this.status.textContent = '';
                 }
-                if (peer.connectionState === 'failed') this.failed(state);
+                if (peer.connectionState === 'failed' && state.transport === 'webrtc') this.failed(state);
             });
             await peer.setLocalDescription(await peer.createOffer());
             await collectCandidates(peer);
-            if (this.current !== state) return;
+            if (this.current !== state || state.transport !== 'webrtc') return;
             const response = await fetch(endpoint, {
                 method: 'POST',
                 headers: { ...requestHeader, 'Content-Type': 'application/sdp' },
@@ -114,30 +134,88 @@ class CameraFeed {
             if (response.status !== 201 || !/^\/guacamole\/cameras\/peers\/[a-f0-9]{32}$/.test(location || '')) {
                 throw new Error('Camera unavailable');
             }
-            if (this.current !== state) {
+            if (this.current !== state || state.transport !== 'webrtc') {
                 this.release(location);
                 return;
             }
             state.location = location;
-            state.connectTimer = setTimeout(() => this.failed(state), 8000);
+            state.connectTimer = setTimeout(() => {
+                if (state.transport === 'webrtc') this.failed(state);
+            }, 8000);
             await peer.setRemoteDescription({ type: 'answer', sdp: await response.text() });
+            if (this.current !== state || state.transport !== 'webrtc') return;
             this.schedule(state);
         } catch {
-            this.failed(state);
+            if (state.transport === 'webrtc') this.failed(state);
         }
     }
 
+    async startHls(state) {
+        const source = `${root}hls/${this.camera.id}/${state.profile}/index.m3u8`;
+        state.mediaEvents = new AbortController();
+        const events = { signal: state.mediaEvents.signal };
+        this.video.addEventListener('playing', () => {
+            if (this.current !== state) return;
+            clearTimeout(state.connectTimer);
+            this.video.hidden = false;
+            this.status.textContent = '';
+        }, events);
+        this.video.addEventListener('error', () => this.failed(state), events);
+        state.connectTimer = setTimeout(() => this.failed(state), 15000);
+        if ('ManagedMediaSource' in window && this.video.canPlayType('application/vnd.apple.mpegurl')) {
+            this.video.src = source;
+        } else {
+            const { default: Hls } = await import('/assets/vendor/hls-1.7.4.mjs');
+            if (this.current !== state) return;
+            if (!Hls.isSupported()) throw new Error('HLS unavailable');
+            state.hls = new Hls({ lowLatencyMode: true, workerPath: '/assets/vendor/hls-1.7.4.worker.js' });
+            state.hls.on(Hls.Events.ERROR, (_event, data) => {
+                if (data.fatal) this.failed(state);
+            });
+            state.hls.loadSource(source);
+            state.hls.attachMedia(this.video);
+        }
+        void this.video.play().catch(() => {});
+    }
+
     failed(state) {
-        if (this.current !== state) return;
+        if (this.current !== state || state.switching) return;
         if (state.profile === 'high') {
             this.upgradeAfter = Date.now() + 45000;
             void this.start('low');
+            return;
+        }
+        if (state.transport === 'webrtc' && this.hlsFallback) {
+            this.fallbackToHls(state);
             return;
         }
         this.stop();
         this.video.hidden = true;
         this.status.textContent = 'Camera unavailable';
         this.retry.hidden = false;
+    }
+
+    fallbackToHls(state) {
+        if (this.current !== state || state.transport !== 'webrtc') return;
+        state.switching = true;
+        state.transport = 'hls';
+        clearTimeout(state.timer);
+        clearTimeout(state.connectTimer);
+        state.mediaEvents?.abort();
+        state.hls?.destroy();
+        state.peer?.close();
+        state.peer = null;
+        if (state.location) {
+            this.release(state.location);
+            state.location = null;
+        }
+        this.video.srcObject = null;
+        this.video.removeAttribute('src');
+        this.video.load();
+        this.video.hidden = true;
+        this.status.textContent = 'Trying HTTPS fallback…';
+        state.switching = false;
+        void this.startHls(state).catch(() => this.failed(state));
     }
 
     schedule(state) {
@@ -188,7 +266,7 @@ class CameraFeed {
     }
 }
 
-function cameraPanel(cameras, maxProfile) {
+function cameraPanel(cameras, maxProfile, hlsFallback) {
     const panel = node('aside', '', 'dlabs-camera-panel');
     panel.setAttribute('aria-label', 'Laboratory cameras');
     const header = node('div', '', 'dlabs-camera-header');
@@ -205,7 +283,7 @@ function cameraPanel(cameras, maxProfile) {
     const content = node('div', '', 'dlabs-camera-content');
     content.id = 'dlabs-camera-content';
     content.hidden = true;
-    const feeds = cameras.map(camera => new CameraFeed(camera, maxProfile));
+    const feeds = cameras.map(camera => new CameraFeed(camera, maxProfile, hlsFallback));
     content.append(...feeds.map(feed => feed.details));
     const resize = node('button', '↘', 'dlabs-camera-handle dlabs-camera-resize');
     resize.type = 'button';
@@ -386,15 +464,17 @@ async function updatePanel() {
     dispose?.();
     dispose = null;
     const match = /^#\/client\/([a-zA-Z0-9_-]+)(?:\?|$)/.exec(location.hash);
-    if (!match || !window.RTCPeerConnection) return;
+    if (!match) return;
     try {
         const response = await fetch(root, { signal: AbortSignal.timeout(4000) });
         if (!response.ok) return;
-        const { cameras, maxProfile, connectionId } = await response.json();
+        const { cameras, maxProfile, connectionId, fallbacks = [] } = await response.json();
+        const hlsFallback = Array.isArray(fallbacks) && fallbacks.includes('hls');
+        if (!window.RTCPeerConnection && !hlsFallback) return;
         const activeConnection = atob(match[1].replace(/-/g, '+').replace(/_/g, '/'));
         if (currentGeneration !== generation || activeConnection !== `${connectionId}\0c\0mysql` || !cameras.length) return;
         await loadStyles();
-        if (currentGeneration === generation) dispose = cameraPanel(cameras, maxProfile);
+        if (currentGeneration === generation) dispose = cameraPanel(cameras, maxProfile, hlsFallback);
     } catch {
         // Camera discovery is independent of the desktop connection.
     }

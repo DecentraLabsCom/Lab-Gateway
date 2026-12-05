@@ -129,10 +129,13 @@ El script te guía automáticamente por los siguientes pasos:
    AAS integrado, externo o deshabilitado. Déjala vacía solo si todavía no se
    van a configurar hosts de Ops.
    También pregunta si se activa el soporte de cámaras. Si se activa, crea el
-   archivo privado de MediaMTX solo si no existe, configura la dirección de
-   enlace UDP y los hosts accesibles por los clientes, y guarda el perfil
-   `cameras` para que futuras ejecuciones de `docker compose up -d` incluyan el
-   relay. Permite o reenvía UDP 8189 en el firewall del host/red por separado.
+   archivo privado de MediaMTX solo si no existe, pregunta por el transporte
+   principal de cámara (UDP o TURN/TLS) y configura sus ajustes de red. El
+   panel prueba primero WebRTC, baja al perfil `low` si falla el perfil alto y
+   después usa LL-HLS sobre HTTPS si también falla WebRTC con perfil bajo.
+   **Retry** vuelve a empezar con el transporte seleccionado. Guarda el perfil
+   `cameras` para que futuras ejecuciones de `docker compose up -d` incluyan el relay. En modo UDP, permite o reenvía UDP
+   8189 en el firewall del host/red por separado.
 6. **Ofrece Cloudflare Tunnel** y arranca los servicios de Compose elegidos.
 
 El script es interactivo deliberadamente. Para un cambio repetible y no

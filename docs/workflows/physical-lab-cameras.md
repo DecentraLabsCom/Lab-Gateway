@@ -12,7 +12,8 @@ its streams. An unavailable camera leaves the desktop usable.
 flowchart LR
     Browser -->|Desktop| Guacamole -->|RDP, VNC or SSH| Station
     Browser -->|HTTPS signaling| OpenResty --> CameraRelay[Camera relay]
-    Browser ---|WebRTC video| CameraRelay
+    Browser ---|UDP or TURN/TLS| CameraRelay
+    Browser -->|LL-HLS over HTTPS| OpenResty
     OpenResty -->|Reservation status| Ops[Ops Worker]
     IP[IP camera] -->|RTSP| CameraRelay
     IsolatedIP[IP camera on a private subnet] -->|RTSP| StationCamera[Camera service on Lab Station]
@@ -30,7 +31,7 @@ camera assignments on each access Gateway.
 
 1. The interactive `setup.sh` / `setup.bat` asks whether to enable camera
    support. If enabled, it adds the `cameras` profile to `COMPOSE_PROFILES`,
-   asks for the relay's UDP bind address and viewer-reachable public hostnames,
+   asks which transport to use and prompts for its network settings,
    and creates the configured MediaMTX file from the example only when it does
    not already exist. It restricts the file to the deployment account. For a
    manual installation, copy `camera-relay/mediamtx.example.yml` to the ignored
@@ -54,16 +55,38 @@ camera assignments on each access Gateway.
    640 × 360 at 8–12 fps and 250–400 kbit/s for `low`, and 1280 × 720 at
    15–20 fps and 800–1500 kbit/s for `high`. Measure at the site and adjust
    for the detail needed to read the instrument.
-4. The setup wizard defaults `CAMERA_RELAY_BIND_ADDRESS` to `0.0.0.0` and
-   `CAMERA_RELAY_PUBLIC_HOSTS` to the configured `SERVER_NAME`. This binds UDP
-   8189 on every host interface and advertises the Gateway hostname to viewers;
-   override either value when the network requires it. Forward UDP 8189 through
-   the site's firewall or NAT if required; the wizard cannot change those
-   external rules.
-   With an HTTPS-only reverse proxy, Cloudflare Tunnel, or restricted client
-   networks, configure reachable TURN in `webrtcICEServers2`, using short-lived
-   credentials such as MediaMTX's `AUTH_SECRET` mode. Keep MediaMTX's HTTP
-   control API and WHEP listener bound to loopback inside the container.
+4. Choose the primary WebRTC transport in `CAMERA_RELAY_TRANSPORT`. The same
+   setting applies to all cameras at this Gateway. LL-HLS over HTTPS is always
+   enabled and the browser switches to it automatically when WebRTC playback
+   fails.
+
+   | Mode | Public traffic | Configuration |
+   | --- | --- | --- |
+   | `udp` (default) | HTTPS signaling and UDP 8189 video | Set `CAMERA_RELAY_BIND_ADDRESS` and `CAMERA_RELAY_PUBLIC_HOSTS` as needed, and allow UDP 8189 to reach the Gateway. |
+   | `turn` | HTTPS and TURN/TLS on shared TCP 443 | Set a separate `CAMERA_TURN_HOST` DNS name on the Gateway's public IP and provide a trusted certificate for it. OpenResty uses SNI to direct connections to HTTPS or TURN. |
+
+   The panel tries the selected WebRTC transport first. If the high profile
+   fails, it retries with `low`; if low-profile WebRTC fails (or the browser
+   has no WebRTC support), it switches to LL-HLS over HTTPS. **Retry** starts
+   again with the selected WebRTC transport, keeping LL-HLS as fallback.
+
+   For `turn`, point the TURN hostname directly at the Gateway, without an
+   HTTP-only proxy. Both `HTTPS_PORT` and `OPENRESTY_BIND_HTTPS_PORT` must be
+   443. Supply `certs/turn/fullchain.pem` and `certs/turn/privkey.pem` readable
+   by the Gateway's runtime identity, or use a Gateway certificate that also
+   covers the TURN hostname. If using a shared ACME certificate on a new
+   deployment, obtain it in `udp` mode before enabling `turn`. Reload
+   OpenResty after renewing a separate TURN certificate. The TURN listener uses
+   per-viewer credentials that expire with the reservation. Coturn's relay
+   sockets and MediaMTX's UDP 8190 stay inside the camera relay container.
+   Compose keeps the UDP 8189 mapping for the default mode, but the relay does
+   not listen on it in `turn` mode. Setup binds that unused mapping to
+   `127.0.0.1` when TURN is selected.
+   HLS is served through the existing HTTPS endpoint in either mode and uses
+   the `low` camera profile. The Gateway checks the reservation and camera assignment for each playlist or
+   fragment request; MediaMTX's HLS listener stays on loopback. The fallback
+   helps when the viewer's network blocks the selected WebRTC path. It cannot
+   restore playback when the camera or its RTSP source is unavailable.
 5. For a manual installation, enable the profile and rebuild the Gateway to
    install the signaling routes. The setup scripts do this when camera support
    is enabled and save the profile for future plain `docker compose up -d`
@@ -72,6 +95,10 @@ camera assignments on each access Gateway.
    ```sh
    docker compose --profile cameras up -d --build openresty ops-worker camera-relay
    ```
+
+   When switching transports on an existing Gateway, recreate `openresty` and
+   `camera-relay` together, then reload the browser session so it discovers the
+   selected transport. Camera sources and assignments stay in the same volume.
 
 6. In **Camera sources**, configure Gateway-reachable IP sources without
    selecting a laboratory. For a USB camera or an IP camera reachable only

@@ -448,8 +448,8 @@ In **Lab Manager → Cameras**, add Gateway-reachable IP cameras in the **Camera
 sources** card without selecting a laboratory; assign saved sources to a
 destination lab in the separate **Camera assignments** card. The optional
 Station import in the sources card is for USB cameras and cameras reachable
-only from a Station. The private file remains available for advanced MediaMTX
-paths and TURN configuration.
+only from a Station. The private file is only for advanced MediaMTX path
+settings; select the viewer transport and configure TURN separately in `.env`.
 
 ```bash
 if [ ! -e camera-relay/mediamtx.local.yml ]; then
@@ -473,9 +473,59 @@ icacls .\camera-relay\mediamtx.local.yml /inheritance:r /grant:r "$($env:USERNAM
 ```env
 COMPOSE_PROFILES=cameras
 CAMERA_RELAY_CONFIG=./camera-relay/mediamtx.local.yml
+CAMERA_RELAY_TRANSPORT=udp
 CAMERA_RELAY_BIND_ADDRESS=0.0.0.0
 CAMERA_RELAY_PUBLIC_HOSTS=lab.your-institution.edu
 ```
+
+`CAMERA_RELAY_TRANSPORT` selects the primary WebRTC transport for the whole
+Gateway:
+
+- `udp` (default) uses HTTPS for signaling and UDP 8189 for video. Keep the
+  settings above and allow or forward UDP 8189 through the host and site
+  firewalls.
+- `turn` uses the Gateway's built-in TURN/TLS service over the same public TCP
+  443 as HTTPS. No external TURN server is needed. Add these values to `.env`:
+
+  ```env
+  CAMERA_RELAY_TRANSPORT=turn
+  CAMERA_TURN_HOST=turn.lab.your-institution.edu
+  HTTPS_PORT=443
+  OPENRESTY_BIND_HTTPS_PORT=443
+  CAMERA_RELAY_BIND_ADDRESS=127.0.0.1
+  ```
+
+  Create a DNS A record for `CAMERA_TURN_HOST` pointing directly to the
+  Gateway's public IP; do not put an HTTP-only proxy in front of this hostname.
+  Allow TCP 443 to the Gateway. `HTTPS_PORT` and `OPENRESTY_BIND_HTTPS_PORT`
+  must both be `443` so OpenResty can route HTTPS and TURN by TLS SNI.
+
+  TURN needs a trusted TLS certificate whose SAN includes
+  `CAMERA_TURN_HOST`. Install a separate certificate and key at
+  `certs/turn/fullchain.pem` and `certs/turn/privkey.pem`, readable by the
+  Gateway runtime identity, or use the standard `certs/fullchain.pem` and
+  `certs/privkey.pem` pair if that certificate covers both `SERVER_NAME` and
+  `CAMERA_TURN_HOST`. For a new shared Let's Encrypt certificate, list both
+  names in the comma-separated `CERTBOT_DOMAINS`. For an existing installation,
+  verify or reissue the active certificate so it includes the TURN name;
+  changing `CERTBOT_DOMAINS` alone does not add a name to an already-issued
+  certificate. For the HTTP-01 challenge, both names must resolve to this
+  Gateway and public TCP 80 must be reachable. OpenResty must be reloaded after
+  renewing a separate TURN certificate. Public UDP 8189 is not needed for
+  viewers in this mode.
+
+Low-Latency HLS is always enabled over the Gateway's existing HTTPS
+connection. The browser switches to it automatically if WebRTC is unavailable
+or playback fails; it needs no additional DNS name or viewer-facing port and
+uses the `low` camera profile. After a high-profile WebRTC failure, the panel
+first retries WebRTC with `low`; after a low-profile failure it switches to
+HLS. **Retry** restarts with the selected UDP or TURN transport. This can work
+around a blocked UDP/TURN path, but cannot restore a camera whose RTSP source is
+unavailable.
+
+If an existing `.env` still sets `CAMERA_RELAY_TRANSPORT=hls`, change it to
+`udp` or `turn`. The setup script migrates that old selection to `udp` when you
+accept the displayed default.
 
 If other optional profiles are enabled, include them in the comma-separated
 `COMPOSE_PROFILES` value too. Start the camera routes and relay with:
@@ -484,11 +534,12 @@ If other optional profiles are enabled, include them in the comma-separated
 docker compose --profile cameras up -d --build openresty ops-worker camera-relay
 ```
 
-Allow or forward UDP 8189 through the host and site firewall. For networks that
-cannot carry direct UDP media, configure a reachable TURN server. The setup
-script can prepare these settings interactively. See [Physical laboratory
-cameras](../workflows/physical-lab-cameras.md) for Station imports and direct
-IP-camera sources.
+The setup script can collect the primary transport and TURN hostname
+interactively; it does not create DNS records or automatically add the TURN
+hostname to `CERTBOT_DOMAINS`. Include both names there for Certbot to issue a shared
+certificate, or install a separate TURN certificate as described above. See
+[Physical laboratory cameras](../workflows/physical-lab-cameras.md) for Station
+imports, direct IP-camera sources, and the transport behavior.
 
 For development-only FMU execution, use `fmu-local-dev` instead; never start
 both FMU profiles. The profile pulls the shared FMU Executor image configured

@@ -125,7 +125,7 @@ runner.describe("Camera relay signaling", function()
     end)
 
     runner.it("returns service unavailable when Ops reservation lookup is unavailable", function()
-        local ngx, calls = signal({ reserved = true, booking_status = 500, method = "POST",
+        local ngx, calls = signal({ reserved = true, booking_status = 500, method = "POST", header = "1",
             uri = "/guacamole/cameras/peers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" })
         runner.assert.equals(503, ngx._exit_code)
         runner.assert.equals(1, #calls)
@@ -135,11 +135,11 @@ runner.describe("Camera relay signaling", function()
     end)
 
     runner.it("returns service unavailable when the Ops Worker request has no response", function()
-        local ngx = signal({ reserved = true, booking_unavailable = true, method = "POST",
+        local ngx = signal({ reserved = true, booking_unavailable = true, method = "POST", header = "1",
             uri = "/guacamole/cameras/peers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" })
         runner.assert.equals(503, ngx._exit_code)
         runner.assert.equals(true, ngx._logs[1].message:find(
-            "camera signaling 503 reason=reservation-check status=no-response target=ops-worker transport=unknown route=peer-lease method=POST", 1, true) ~= nil)
+            "camera signaling 503 reason=reservation-check status=no-response target=ops-worker transport=unknown transport_detail=unspecified route=peer-lease method=POST", 1, true) ~= nil)
     end)
 
     runner.it("requires the internal service key before proxying", function()
@@ -151,12 +151,12 @@ runner.describe("Camera relay signaling", function()
     end)
 
     runner.it("returns service unavailable when the camera relay has no response", function()
-        local ngx, calls = signal({ reserved = true, cached = true, relay_unavailable = true, method = "POST",
+        local ngx, calls = signal({ reserved = true, cached = true, relay_unavailable = true, method = "POST", header = "1",
             uri = "/guacamole/cameras/peers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" })
         runner.assert.equals(503, ngx._exit_code)
         runner.assert.equals(1, #calls)
         runner.assert.equals(true, ngx._logs[1].message:find(
-            "camera signaling 503 reason=upstream-no-response target=camera-relay transport=unknown route=peer-lease method=POST", 1, true) ~= nil)
+            "camera signaling 503 reason=upstream-no-response target=camera-relay transport=unknown transport_detail=unspecified route=peer-lease method=POST", 1, true) ~= nil)
     end)
 
     runner.it("classifies transport failures without logging raw client error details", function()
@@ -172,7 +172,7 @@ runner.describe("Camera relay signaling", function()
             { error = "unexpected socket failure", category = "transport-error", detail = "unexpected socket failure" },
         }) do
             local ngx = signal({ reserved = true, cached = true, relay_unavailable = true,
-                relay_error = case.error, method = "POST",
+                relay_error = case.error, method = "POST", header = "1",
                 uri = "/guacamole/cameras/peers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" })
             runner.assert.equals(503, ngx._exit_code)
             runner.assert.equals(true, ngx._logs[1].message:find(
@@ -186,7 +186,7 @@ runner.describe("Camera relay signaling", function()
     end)
 
     runner.it("logs an upstream service error without exposing the response body", function()
-        local ngx = signal({ reserved = true, cached = true, method = "POST",
+        local ngx = signal({ reserved = true, cached = true, method = "POST", header = "1",
             uri = "/guacamole/cameras/peers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             relay_response = { status = 503, body = "sensitive-upstream-detail", headers = {} } })
         runner.assert.equals(503, ngx.status)
@@ -403,6 +403,21 @@ runner.describe("Camera relay signaling", function()
         runner.assert.equals(200, ngx.status)
         runner.assert.equals(1, #calls)
         runner.assert.equals("http://camera-relay:8080/viewer/", calls[1].url)
+    end)
+
+    runner.it("authorizes HLS parts before forwarding the playlist query", function()
+        local uri = "/guacamole/cameras/hls/workbench/low/index.m3u8"
+        local query = "_HLS_msn=41&_HLS_part=2"
+        local denied, denied_calls = signal({ reserved = true, booking_status = 403, uri = uri, args = query })
+        runner.assert.equals(403, denied._exit_code)
+        runner.assert.equals(1, #denied_calls)
+
+        local ngx, calls = signal({ reserved = true, cached = true, uri = uri, args = query })
+        runner.assert.equals(200, ngx.status)
+        runner.assert.equals(1, #calls)
+        runner.assert.equals("http://camera-relay:8080/viewer/hls/workbench/low/index.m3u8", calls[1].url)
+        runner.assert.equals(query, calls[1].args.query)
+        runner.assert.equals("12", calls[1].args.headers["X-Camera-Lab"])
     end)
 
     runner.it("requires a complete signed viewer binding after JWT authentication", function()

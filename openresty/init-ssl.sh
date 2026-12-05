@@ -229,6 +229,10 @@ else
     esac
 fi
 
+# Decide which listener owns TCP 443 before parsing the Gateway configuration.
+. /usr/local/bin/init-camera-transport.sh
+configure_camera_transport || exit 1
+
 # Bootstrap JWT public key (local generation in Full mode or remote sync in Lite mode).
 # Full mode reads the backend-generated key from the dedicated read-only mount;
 # Lite mode owns the certs/ copy downloaded from the external issuer.

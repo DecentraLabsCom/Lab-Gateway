@@ -187,6 +187,22 @@ def test_offer_validates_status_and_resource_location(monkeypatch):
         media.offer("cam-desk-low", b"offer")
 
 
+def test_hls_reuses_the_local_delivery_session_without_sending_browser_cookies(monkeypatch):
+    calls = []
+
+    def exchange(port, method, path, *, headers, max_bytes):
+        calls.append((port, method, path, headers, max_bytes))
+        return 200, Headers({"Content-Type": ["application/vnd.apple.mpegurl"]}), b"#EXTM3U\n"
+
+    monkeypatch.setattr(MediaMTX, "exchange", staticmethod(exchange))
+    media = MediaMTX("relay-only-secret")
+    assert media.hls("cam-desk-low", "video.m3u8", {"_HLS_msn": "3"}) == (
+        200, "application/vnd.apple.mpegurl", b"#EXTM3U\n",
+    )
+    assert calls == [(8888, "GET", "/cam-desk-low/video.m3u8?_HLS_msn=3",
+                      {"Authorization": "Bearer relay-only-secret"}, 4 * 1024 * 1024)]
+
+
 @pytest.mark.parametrize("status", [200, 204, 404])
 def test_close_accepts_already_closed_resources(monkeypatch, status):
     monkeypatch.setattr(MediaMTX, "exchange", staticmethod(lambda *_a, **_kw: (status, Headers(), b"")))

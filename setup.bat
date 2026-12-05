@@ -507,7 +507,7 @@ call :UpdateEnv "%ROOT_ENV_FILE%" "CAMERA_RELAY_PUBLIC_HOSTS" "!camera_public_ho
 echo.
 echo Physical Laboratory Cameras
 echo ============================
-echo Camera video uses WebRTC over UDP 8189. Make that port reachable from viewers; setup cannot update external firewalls or NAT.
+echo Primary WebRTC transport: UDP or TURN/TLS. LL-HLS over HTTPS is the automatic fallback.
 set "current_compose_profiles="
 call :ReadEnvValue "%ROOT_ENV_FILE%" "COMPOSE_PROFILES" current_compose_profiles
 set "current_compose_profiles=!current_compose_profiles: =!"
@@ -529,37 +529,77 @@ if /i "!enable_camera_relay!"=="true" set "camera_relay_enabled=1"
 if "!enable_camera_relay!"=="1" set "camera_relay_enabled=1"
 if defined enable_camera_relay if /i not "!enable_camera_relay!"=="y" if /i not "!enable_camera_relay!"=="yes" if /i not "!enable_camera_relay!"=="true" if not "!enable_camera_relay!"=="1" set "camera_relay_enabled=0"
 if "!camera_relay_enabled!"=="1" (
-    echo 0.0.0.0 binds UDP 8189 on every host interface; enter one host IPv4 address to restrict it.
-    call :ReadEnvValue "%ROOT_ENV_FILE%" "CAMERA_RELAY_BIND_ADDRESS" camera_bind_default
-    if not defined camera_bind_default set "camera_bind_default=0.0.0.0"
-    set "camera_bind_address=!camera_bind_default!"
-    set /p "camera_bind_address=Camera relay UDP 8189 bind IPv4 [!camera_bind_default!]: "
-    if not defined camera_bind_address set "camera_bind_address=!camera_bind_default!"
-    set "camera_bind_address=!camera_bind_address: =!"
-    if not defined camera_bind_address (
-        echo Camera relay bind IPv4 must not be empty.
+    call :ReadEnvValue "%ROOT_ENV_FILE%" "CAMERA_RELAY_TRANSPORT" camera_transport_default
+    if not defined camera_transport_default set "camera_transport_default=udp"
+    if /i "!camera_transport_default!"=="hls" (
+        echo LL-HLS is now always enabled as fallback; selecting UDP or TURN as the primary WebRTC transport.
+        set "camera_transport_default=udp"
+    )
+    echo udp: primary WebRTC on UDP 8189 / turn: primary WebRTC via TURN/TLS on shared TCP 443
+    echo A failed high profile retries low; if low WebRTC fails, the panel uses LL-HLS. Retry starts again with UDP/TURN.
+    set "camera_transport="
+    set /p "camera_transport=Camera transport [!camera_transport_default!]: "
+    if not defined camera_transport set "camera_transport=!camera_transport_default!"
+    set "camera_transport_valid="
+    for %%T in (udp turn) do if /i "!camera_transport!"=="%%T" set "camera_transport_valid=%%T"
+    if not defined camera_transport_valid (
+        echo Choose udp or turn.
         exit /b 1
     )
-    call :UpdateEnv "%ROOT_ENV_FILE%" "CAMERA_RELAY_BIND_ADDRESS" "!camera_bind_address!"
+    call :UpdateEnv "%ROOT_ENV_FILE%" "CAMERA_RELAY_TRANSPORT" "!camera_transport_valid!"
+    if "!camera_transport_valid!"=="turn" (
+        call :ReadEnvValue "%ROOT_ENV_FILE%" "CAMERA_TURN_HOST" camera_turn_default
+        if not defined camera_turn_default set "camera_turn_default=turn.!domain!"
+        set "camera_turn_host="
+        set /p "camera_turn_host=TURN DNS hostname [!camera_turn_default!]: "
+        if not defined camera_turn_host set "camera_turn_host=!camera_turn_default!"
+        if /i "!camera_turn_host!"=="!domain!" (
+            echo TURN needs a DNS hostname distinct from the Gateway hostname.
+            exit /b 1
+        )
+        powershell -NoProfile -Command "if ($env:camera_turn_host.Length -gt 253 -or $env:camera_turn_host -notmatch '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$') { exit 1 }"
+        if errorlevel 1 (
+            echo Enter a valid TURN DNS hostname.
+            exit /b 1
+        )
+        call :UpdateEnv "%ROOT_ENV_FILE%" "CAMERA_TURN_HOST" "!camera_turn_host!"
+        call :UpdateEnv "%ROOT_ENV_FILE%" "CAMERA_RELAY_BIND_ADDRESS" "127.0.0.1"
+        echo    * UDP 8189 is bound to loopback because TURN uses the shared TCP 443 listener.
+        echo    * Point !camera_turn_host! to the Gateway and provide its TLS certificate in certs/turn/ or in the Gateway TLS pair.
+    )
+    if "!camera_transport_valid!"=="udp" (
+        echo 0.0.0.0 binds UDP 8189 on every host interface; enter one host IPv4 address to restrict it.
+        call :ReadEnvValue "%ROOT_ENV_FILE%" "CAMERA_RELAY_BIND_ADDRESS" camera_bind_default
+        if not defined camera_bind_default set "camera_bind_default=0.0.0.0"
+        set "camera_bind_address=!camera_bind_default!"
+        set /p "camera_bind_address=Camera relay UDP 8189 bind IPv4 [!camera_bind_default!]: "
+        if not defined camera_bind_address set "camera_bind_address=!camera_bind_default!"
+        set "camera_bind_address=!camera_bind_address: =!"
+        if not defined camera_bind_address (
+            echo Camera relay bind IPv4 must not be empty.
+            exit /b 1
+        )
+        call :UpdateEnv "%ROOT_ENV_FILE%" "CAMERA_RELAY_BIND_ADDRESS" "!camera_bind_address!"
 
-    call :ReadEnvValue "%ROOT_ENV_FILE%" "CAMERA_RELAY_PUBLIC_HOSTS" camera_public_hosts_default
-    if not defined camera_public_hosts_default set "camera_public_hosts_default=!domain!"
-    set "camera_public_hosts=!camera_public_hosts_default!"
-    set /p "camera_public_hosts=Camera relay public hostnames/IPs reachable by viewers [!camera_public_hosts_default!]: "
-    if not defined camera_public_hosts set "camera_public_hosts=!camera_public_hosts_default!"
-    set "camera_public_hosts=!camera_public_hosts: =!"
-    if not defined camera_public_hosts (
-        echo At least one viewer-reachable camera relay hostname or IP is required.
-        exit /b 1
+        call :ReadEnvValue "%ROOT_ENV_FILE%" "CAMERA_RELAY_PUBLIC_HOSTS" camera_public_hosts_default
+        if not defined camera_public_hosts_default set "camera_public_hosts_default=!domain!"
+        set "camera_public_hosts=!camera_public_hosts_default!"
+        set /p "camera_public_hosts=Camera relay public hostnames/IPs reachable by viewers [!camera_public_hosts_default!]: "
+        if not defined camera_public_hosts set "camera_public_hosts=!camera_public_hosts_default!"
+        set "camera_public_hosts=!camera_public_hosts: =!"
+        if not defined camera_public_hosts (
+            echo At least one viewer-reachable camera relay hostname or IP is required.
+            exit /b 1
+        )
+        call :UpdateEnv "%ROOT_ENV_FILE%" "CAMERA_RELAY_PUBLIC_HOSTS" "!camera_public_hosts!"
     )
-    call :UpdateEnv "%ROOT_ENV_FILE%" "CAMERA_RELAY_PUBLIC_HOSTS" "!camera_public_hosts!"
 
     call :ReadEnvValue "%ROOT_ENV_FILE%" "CAMERA_RELAY_CONFIG" camera_relay_config
     if not defined camera_relay_config set "camera_relay_config=./camera-relay/mediamtx.local.yml"
     call :UpdateEnv "%ROOT_ENV_FILE%" "CAMERA_RELAY_CONFIG" "!camera_relay_config!"
     echo    * The example MediaMTX configuration is created if this path does not exist.
-    echo    * If UDP 8189 cannot reach viewers directly, configure a reachable TURN server in the MediaMTX file.
 ) else (
+    call :UpdateEnv "%ROOT_ENV_FILE%" "CAMERA_RELAY_TRANSPORT" "udp"
     echo    * Camera relay disabled. No camera Compose profile will be started.
 )
 

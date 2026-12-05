@@ -92,6 +92,9 @@ EXPECTED_LOCATION_MATRIX = (
     "= /__health_aas",
     "= /guacamole/api/tokens",
     "= /__guacamole-session-expiry.js",
+    "^~ /guacamole/cameras/hls/",
+    "= /assets/vendor/hls-1.7.4.mjs",
+    "= /assets/vendor/hls-1.7.4.worker.js",
     "^~ /guacamole/cameras/",
     "/guacamole/",
     "/aas/",
@@ -174,6 +177,9 @@ EXPECTED_GUACAMOLE_AUTH_LOCATIONS = ("= /guacamole/api/tokens",)
 
 EXPECTED_GUACAMOLE_PROXY_LOCATIONS = (
     "= /__guacamole-session-expiry.js",
+    "^~ /guacamole/cameras/hls/",
+    "= /assets/vendor/hls-1.7.4.mjs",
+    "= /assets/vendor/hls-1.7.4.worker.js",
     "^~ /guacamole/cameras/",
     "/guacamole/",
 )
@@ -633,7 +639,7 @@ def test_lab_manager_routes_keep_access_redirect_policy_and_static_ui_contract()
 
     assert conf.count(include_line) == 1
     assert tuple(_location_signatures(include)) == EXPECTED_LAB_MANAGER_LOCATIONS
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(include_line) < conf.index(
         "include /etc/openresty/conf.d/gateway_lab_admin.conf;"
     )
@@ -698,7 +704,7 @@ def test_lab_admin_route_keeps_guard_headers_timeouts_and_proxy_contract():
 
     assert conf.count(include_line) == 1
     assert tuple(_location_signatures(include)) == EXPECTED_LAB_ADMIN_LOCATIONS
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(lab_manager_include_line) < conf.index(include_line)
     assert conf.index(include_line) < conf.index(lab_content_include_line)
 
@@ -712,7 +718,7 @@ def test_lab_admin_route_keeps_guard_headers_timeouts_and_proxy_contract():
         "proxy_set_header X-Forwarded-For 127.0.0.1;",
         "proxy_set_header X-Forwarded-Proto $scheme;",
         "proxy_set_header X-Forwarded-Host $host;",
-        "proxy_set_header X-Forwarded-Port $server_port;",
+        "proxy_set_header X-Forwarded-Port $gateway_forwarded_port;",
         'proxy_set_header Origin "";',
         "client_max_body_size 12M;",
         "proxy_read_timeout 180s;",
@@ -828,7 +834,7 @@ def test_gateway_mode_route_keeps_public_full_lite_payload_and_options():
 
     assert conf.count(include_line) == 1
     assert tuple(_location_signatures(include)) == EXPECTED_GATEWAY_MODE_LOCATIONS
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(include_line) < conf.rindex("\n}")
 
     block = _location_block(include, "/gateway/mode")
@@ -887,8 +893,8 @@ def test_internal_health_routes_are_included_inside_the_https_server():
 
     assert conf.count(include_line) == 1
     assert include.count("location = ") == len(EXPECTED_INTERNAL_HEALTH_LOCATIONS)
-    assert "listen 443 ssl;" in conf
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert "include /tmp/gateway-https-listen.conf;" in conf
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(include_line) < conf.rindex("\n}")
 
     expected_upstreams = {
@@ -920,7 +926,7 @@ def test_auth_handoff_routes_are_included_without_changing_their_contract():
 
     assert conf.count(include_line) == 1
     assert tuple(_location_signatures(include)) == EXPECTED_AUTH_HANDOFF_LOCATIONS
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(include_line) < conf.rindex("\n}")
 
     expected_handlers = {
@@ -957,7 +963,7 @@ def test_guacamole_token_route_is_included_with_login_limits_intact():
 
     assert conf.count(include_line) == 1
     assert tuple(_location_signatures(include)) == EXPECTED_GUACAMOLE_AUTH_LOCATIONS
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(include_line) < conf.rindex("\n}")
 
     block = _location_block(include, "= /guacamole/api/tokens")
@@ -1046,7 +1052,7 @@ def test_guacamole_provisioner_route_keeps_token_guard_and_rewrite():
 
     assert conf.count(include_line) == 1
     assert tuple(_location_signatures(include)) == EXPECTED_PROVISIONER_LOCATIONS
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(include_line) < conf.rindex("\n}")
 
     block = _location_block(include, "/gateway-provisioner/guacamole/")
@@ -1087,7 +1093,7 @@ def test_aas_public_route_keeps_read_only_policy_and_upstream_resolution():
 
     assert conf.count(include_line) == 1
     assert tuple(_location_signatures(include)) == EXPECTED_AAS_PUBLIC_LOCATIONS
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(include_line) < conf.rindex("\n}")
 
     block = _location_block(include, "/aas/")
@@ -1132,7 +1138,7 @@ def test_aas_admin_routes_keep_full_lite_guards_auth_and_destinations():
 
     assert conf.count(include_line) == 1
     assert tuple(_location_signatures(include)) == EXPECTED_AAS_ADMIN_LOCATIONS
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(include_line) < conf.rindex("\n}")
 
     fmu_block = _location_block(include, "/aas-admin/fmu/")
@@ -1236,7 +1242,7 @@ def test_aas_resolve_subrequest_keeps_internal_fmu_gate_and_proxy_contract():
 
     assert conf.count(include_line) == 1
     assert tuple(_location_signatures(include)) == EXPECTED_AAS_RESOLVE_LOCATIONS
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(include_line) < conf.rindex("\n}")
 
     block = _location_block(include, "= /internal/aas-resolve")
@@ -1357,7 +1363,7 @@ def test_auth_route_keeps_lite_guard_cors_and_backend_contract():
 
     assert conf.count(include_line) == 1
     assert tuple(_location_signatures(include)) == EXPECTED_AUTH_BACKEND_LOCATIONS
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(include_line) < conf.rindex("\n}")
 
     block = _location_block(include, "/auth")
@@ -1380,7 +1386,7 @@ def test_auth_route_keeps_lite_guard_cors_and_backend_contract():
         "proxy_set_header X-Forwarded-For $remote_addr;",
         "proxy_set_header X-Forwarded-Proto $scheme;",
         "proxy_set_header X-Forwarded-Host $host;",
-        "proxy_set_header X-Forwarded-Port $server_port;",
+        "proxy_set_header X-Forwarded-Port $gateway_forwarded_port;",
         "proxy_read_timeout 60s;",
         "proxy_connect_timeout 10s;",
         "proxy_send_timeout 60s;",
@@ -1411,7 +1417,7 @@ def test_billing_routes_keep_admin_and_read_scope_proxy_contracts():
 
     assert conf.count(include_line) == 1
     assert tuple(_location_signatures(include)) == EXPECTED_BILLING_LOCATIONS
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(include_line) < conf.rindex("\n}")
 
     admin_block = _location_block(include, "/billing/admin/")
@@ -1426,7 +1432,7 @@ def test_billing_routes_keep_admin_and_read_scope_proxy_contracts():
         "proxy_set_header X-Forwarded-For $remote_addr;",
         "proxy_set_header X-Forwarded-Proto $scheme;",
         "proxy_set_header X-Forwarded-Host $host;",
-        "proxy_set_header X-Forwarded-Port $server_port;",
+        "proxy_set_header X-Forwarded-Port $gateway_forwarded_port;",
         "resolver 127.0.0.11 valid=5s;",
         "set $backend_billing_admin http://blockchain-services:8080;",
         "proxy_pass $backend_billing_admin;",
@@ -1459,7 +1465,7 @@ def test_billing_routes_keep_admin_and_read_scope_proxy_contracts():
         "proxy_set_header X-Forwarded-For $remote_addr;",
         "proxy_set_header X-Forwarded-Proto $scheme;",
         "proxy_set_header X-Forwarded-Host $host;",
-        "proxy_set_header X-Forwarded-Port $server_port;",
+        "proxy_set_header X-Forwarded-Port $gateway_forwarded_port;",
         "proxy_read_timeout 60s;",
         "proxy_connect_timeout 10s;",
         "proxy_send_timeout 10s;",
@@ -1485,7 +1491,7 @@ def test_wallet_route_keeps_guard_cors_and_proxy_contract():
 
     assert conf.count(include_line) == 1
     assert tuple(_location_signatures(include)) == EXPECTED_WALLET_LOCATIONS
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(include_line) < conf.rindex("\n}")
 
     block = _location_block(include, "/wallet/")
@@ -1510,7 +1516,7 @@ def test_wallet_route_keeps_guard_cors_and_proxy_contract():
         "proxy_set_header X-Forwarded-For $remote_addr;",
         "proxy_set_header X-Forwarded-Proto $scheme;",
         "proxy_set_header X-Forwarded-Host $host;",
-        "proxy_set_header X-Forwarded-Port $server_port;",
+        "proxy_set_header X-Forwarded-Port $gateway_forwarded_port;",
         "proxy_read_timeout 60s;",
         "proxy_connect_timeout 10s;",
         "proxy_send_timeout 10s;",
@@ -1538,7 +1544,7 @@ def test_wallet_dashboard_routes_keep_redirect_login_and_static_proxy_contract()
 
     assert conf.count(include_line) == 1
     assert tuple(_location_signatures(include)) == EXPECTED_WALLET_DASHBOARD_LOCATIONS
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(include_line) < conf.rindex("\n}")
 
     dashboard_block = _location_block(include, "= /wallet-dashboard")
@@ -1610,7 +1616,7 @@ def test_institution_config_routes_keep_bootstrap_login_and_internal_proxy_contr
 
     assert conf.count(include_line) == 1
     assert tuple(_location_signatures(include)) == EXPECTED_INSTITUTION_CONFIG_LOCATIONS
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(wallet_dashboard_include_line) < conf.index(include_line)
     assert conf.index(include_line) < conf.index(
         "include /etc/openresty/conf.d/gateway_admin_session.conf;"
@@ -1698,7 +1704,7 @@ def test_admin_session_routes_keep_handlers_and_static_security_contract():
 
     assert conf.count(include_line) == 1
     assert tuple(_location_signatures(include)) == EXPECTED_ADMIN_SESSION_LOCATIONS
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(institution_include_line) < conf.index(include_line)
     assert conf.index(include_line) < conf.index(billing_include_line)
 
@@ -1736,7 +1742,7 @@ def test_intents_routes_keep_lite_guard_redirect_cors_limits_and_proxy_contract(
 
     assert conf.count(include_line) == 1
     assert tuple(_location_signatures(include)) == EXPECTED_INTENTS_LOCATIONS
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(onboarding_include_line) < conf.index(include_line)
     assert conf.index(include_line) < conf.index(ops_include_line)
 
@@ -1779,7 +1785,7 @@ def test_intents_routes_keep_lite_guard_redirect_cors_limits_and_proxy_contract(
         "proxy_set_header X-Forwarded-For $remote_addr;",
         "proxy_set_header X-Forwarded-Proto $scheme;",
         "proxy_set_header X-Forwarded-Host $host;",
-        "proxy_set_header X-Forwarded-Port $server_port;",
+        "proxy_set_header X-Forwarded-Port $gateway_forwarded_port;",
         "proxy_read_timeout 30s;",
         "proxy_connect_timeout 10s;",
         "proxy_send_timeout 10s;",
@@ -1821,7 +1827,7 @@ def test_ops_route_keeps_manager_guard_cors_rewrite_and_proxy_contract():
 
     assert conf.count(include_line) == 1
     assert tuple(_location_signatures(include)) == EXPECTED_OPS_LOCATIONS
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(include_line) < conf.rindex("\n}")
 
     public_health = _location_block(include, "= /ops/health")
@@ -1898,7 +1904,7 @@ def test_onboarding_webauthn_route_keeps_guard_cors_limits_and_proxy_contract():
 
     assert conf.count(include_line) == 1
     assert tuple(_location_signatures(include)) == EXPECTED_ONBOARDING_LOCATIONS
-    assert conf.index("listen 443 ssl;") < conf.index(include_line)
+    assert conf.index("include /tmp/gateway-https-listen.conf;") < conf.index(include_line)
     assert conf.index(include_line) < conf.rindex("\n}")
 
     block = _location_block(include, "/onboarding/webauthn/")
@@ -1922,7 +1928,7 @@ def test_onboarding_webauthn_route_keeps_guard_cors_limits_and_proxy_contract():
         "proxy_set_header X-Forwarded-For $remote_addr;",
         "proxy_set_header X-Forwarded-Proto $scheme;",
         "proxy_set_header X-Forwarded-Host $host;",
-        "proxy_set_header X-Forwarded-Port $server_port;",
+        "proxy_set_header X-Forwarded-Port $gateway_forwarded_port;",
         "proxy_read_timeout 30s;",
         "proxy_connect_timeout 10s;",
         "proxy_send_timeout 10s;",
@@ -1946,7 +1952,7 @@ def test_onboarding_webauthn_route_keeps_guard_cors_limits_and_proxy_contract():
 def test_tls_and_public_key_configuration_remain_pinned():
     conf = _read(ACCESS_CONF)
 
-    assert "listen 443 ssl;" in conf
+    assert "include /tmp/gateway-https-listen.conf;" in conf
     assert "http2 on;" in conf
     assert "ssl_certificate /etc/ssl/private/fullchain.pem;" in conf
     assert "ssl_certificate_key /etc/ssl/private/privkey.pem;" in conf

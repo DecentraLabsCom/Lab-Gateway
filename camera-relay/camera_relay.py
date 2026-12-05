@@ -1,12 +1,15 @@
 """Private signaling and reservation leases for the Gateway camera relay."""
 
+import base64
 import hmac
 import ipaddress
 import json
 import logging
 import os
 import re
+import secrets
 import signal
+import socket
 import sqlite3
 import subprocess
 import time
@@ -15,9 +18,10 @@ from contextlib import closing
 from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from threading import Lock, Thread
 from typing import cast
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 from uuid import uuid4
 
 from flask import Flask, Response, abort, g, jsonify, request
@@ -34,6 +38,8 @@ CAMERA_NETWORKS = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12"
 MAX_CAMERAS_PER_LAB = 6
 MAX_PEERS_PER_SESSION = 8
 MAX_PEERS = 48
+HLS_ASSET = re.compile(r"[a-zA-Z0-9_-]{1,120}\.(?:m3u8|mp4|m4s)")
+TURN_HOST = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+")
 ICE_SERVER = re.compile(
     r'<((?:stun|stuns|turn|turns):[^<>\s]+)>;\s*rel="ice-server"'
     r'(?:;\s*username=("(?:[^"\\]|\\.)*");\s*credential=("(?:[^"\\]|\\.)*")'
@@ -69,10 +75,11 @@ class MediaError(Exception):
 
 
 class MediaMTX:
-    def __init__(self):
+    def __init__(self, hls_secret=""):
         self.lock = Lock()
         self.catalog = {}
         self.catalog_deadline = 0
+        self.hls_secret = hls_secret
 
     @staticmethod
     def exchange(port, method, path, body=None, headers=None, max_bytes=65536):
@@ -165,6 +172,21 @@ class MediaMTX:
         if not re.fullmatch(re.escape(endpoint) + r"/[a-f0-9-]{36}", location):
             raise MediaError("Local media server returned an invalid session resource")
         return answer, location
+
+    def hls(self, path, asset, parameters):
+        resource = f"/{path}/{asset}"
+        if parameters:
+            resource += "?" + urlencode(parameters)
+        # OpenResty and this relay own viewer authorization. MediaMTX's CDN
+        # mode serves relative playlists without their separate browser cookies.
+        status, headers, body = self.exchange(8888, "GET", resource,
+                                              headers={"Authorization": f"Bearer {self.hls_secret}"},
+                                              max_bytes=4 * 1024 * 1024)
+        if status != 200:
+            if status in {400, 404}:
+                abort(status)
+            raise MediaError(f"Local HLS server returned status {status}")
+        return status, headers.get("Content-Type", "application/octet-stream"), body
 
     def close(self, resource):
         status, _, _ = self.exchange(8889, "DELETE", resource)
@@ -522,7 +544,24 @@ def network_camera_update_payload(payload):
     return network_camera_profiles(payload["profiles"], require_low=False)
 
 
-def create_app(relay, internal_key):
+def hls_parameters(asset, args):
+    if not HLS_ASSET.fullmatch(asset) or (args and not asset.endswith(".m3u8")):
+        abort(400)
+    parameters = {}
+    for key, values in args.lists():
+        if len(values) != 1:
+            abort(400)
+        value = values[0]
+        if key in {"_HLS_msn", "_HLS_part"}:
+            if not re.fullmatch(r"[0-9]{1,15}", value):
+                abort(400)
+        elif key != "_HLS_skip" or value not in {"YES", "v2"}:
+            abort(400)
+        parameters[key] = value
+    return parameters
+
+
+def create_app(relay, internal_key, *, transport="udp", turn_host="", turn_secret=""):
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 48 * 1024
 
@@ -645,14 +684,21 @@ def create_app(relay, internal_key):
         _, lab, connection, _ = g.viewer
         cameras = relay.assignments(lab, connection)
         profiles = relay.media.profiles() if cameras else {}
-        return jsonify(connectionId=connection,
-                       cameras=[{**camera, "profiles": profiles.get(camera["id"], [])} for camera in cameras],
-                       maxProfile=relay.quality_cap())
+        catalog = {"connectionId": connection,
+                   "cameras": [{**camera, "profiles": profiles.get(camera["id"], [])} for camera in cameras],
+                   "maxProfile": relay.quality_cap(), "transport": transport, "fallbacks": ["hls"]}
+        return jsonify(catalog)
 
     @app.get("/viewer/feeds/<camera>/<profile>")
     def viewer_ice_servers(camera, profile):
-        _, lab, connection, _ = g.viewer
+        _, lab, connection, expires = g.viewer
         path = relay.permitted_path(lab, connection, camera, profile)
+        if transport == "turn":
+            username = f"{expires}:{uuid4().hex}"
+            credential = base64.b64encode(hmac.digest(turn_secret.encode(), username.encode(), "sha1")).decode()
+            return jsonify(iceTransportPolicy="relay", iceServers=[{
+                "urls": f"turns:{turn_host}:443?transport=tcp", "username": username, "credential": credential,
+            }])
         return jsonify(iceServers=relay.media.ice_servers(path))
 
     @app.post("/viewer/feeds/<camera>/<profile>")
@@ -674,7 +720,56 @@ def create_app(relay, internal_key):
         relay.update_peer(peer_id, *g.viewer, close=close)
         return ("", 204) if close else jsonify(maxProfile=relay.quality_cap())
 
+    @app.get("/viewer/hls/<camera>/<profile>/<asset>")
+    def viewer_hls(camera, profile, asset):
+        parameters = hls_parameters(asset, request.args)
+        _, lab, connection, expires = g.viewer
+        if expires <= relay.clock():
+            abort(403)
+        path = relay.permitted_path(lab, connection, camera, profile)
+        status, content_type, body = relay.media.hls(path, asset, parameters)
+        return Response(body, status, content_type=content_type)
+
     return app
+
+
+def media_environment(transport, turn_ip="", hls_secret=""):
+    env = os.environ.copy()
+    env.update(MTX_WEBRTC="true", MTX_HLS="true", MTX_HLSADDRESS="127.0.0.1:8888",
+               MTX_HLSVARIANT="lowLatency", MTX_HLSALWAYSREMUX="false", MTX_HLSSEGMENTMAXSIZE="4M",
+               MTX_HLSCDNSECRET=hls_secret)
+    if transport == "turn":
+        env.update(MTX_WEBRTCLOCALUDPADDRESS=f"{turn_ip}:8190", MTX_WEBRTCLOCALTCPADDRESS="",
+                   MTX_WEBRTCIPSFROMINTERFACES="false", MTX_WEBRTCADDITIONALHOSTS=turn_ip)
+    return env
+
+
+def turn_config(address, host, secret):
+    return f"""listening-port=3478
+listening-ip=0.0.0.0
+relay-ip={address}
+realm={host}
+fingerprint
+use-auth-secret
+static-auth-secret={secret}
+allowed-peer-ip={address}
+denied-peer-ip=0.0.0.0-255.255.255.255
+no-udp
+no-tls
+no-dtls
+no-tcp-relay
+no-multicast-peers
+no-cli
+stale-nonce=600
+min-port=49152
+max-port=49407
+total-quota=192
+user-quota=2
+relay-threads=1
+pidfile=/tmp/camera-turn.pid
+userdb=/tmp/camera-turn.db
+log-file=stdout
+"""
 
 
 def main():
@@ -683,9 +778,26 @@ def main():
     secret = Path("/run/secrets/ops_internal_auth_token").read_text(encoding="utf-8").strip()
     if not secret:
         raise RuntimeError("The Gateway internal credential is empty")
-    relay = CameraRelay("/state/assignments.db", MediaMTX())
-    app = create_app(relay, secret)
-    media = subprocess.Popen(["/mediamtx", "/etc/cameras/mediamtx.yml"])
+    transport = os.getenv("CAMERA_RELAY_TRANSPORT", "udp")
+    if transport not in {"udp", "turn"}:
+        raise RuntimeError("CAMERA_RELAY_TRANSPORT must be udp or turn; LL-HLS is always enabled as fallback")
+    turn_host = os.getenv("CAMERA_TURN_HOST", "").lower()
+    turn_secret = ""
+    turn_ip = ""
+    if transport == "turn":
+        if not TURN_HOST.fullmatch(turn_host) or len(turn_host) > 253:
+            raise RuntimeError("CAMERA_TURN_HOST must be a DNS hostname")
+        turn_ip = socket.gethostbyname(socket.gethostname())
+        address = ipaddress.IPv4Address(turn_ip)
+        if not address.is_private or address.is_loopback:
+            raise RuntimeError("TURN requires a private container address")
+        turn_secret = secrets.token_hex(32)
+    hls_secret = secrets.token_hex(32)
+    relay = CameraRelay("/state/assignments.db", MediaMTX(hls_secret))
+    app = create_app(relay, secret, transport=transport, turn_host=turn_host, turn_secret=turn_secret)
+    media = subprocess.Popen(["/mediamtx", "/etc/cameras/mediamtx.yml"],
+                             env=media_environment(transport, turn_ip, hls_secret))
+    turn = None
     server = None
 
     def shutdown(_signum, _frame):
@@ -693,6 +805,12 @@ def main():
 
     signal.signal(signal.SIGTERM, shutdown)
     try:
+        if transport == "turn":
+            turn_file = Path("/tmp/camera-turn.conf")
+            with NamedTemporaryFile(mode="w", dir="/tmp", delete=False) as config_file:
+                config_file.write(turn_config(turn_ip, turn_host, turn_secret))
+            os.replace(config_file.name, turn_file)
+            turn = subprocess.Popen(["/usr/bin/turnserver", "-c", str(turn_file)])
         if relay.managed_sources():
             deadline = time.monotonic() + 30
             while True:
@@ -705,13 +823,13 @@ def main():
                     if time.monotonic() >= deadline:
                         raise
                     time.sleep(0.5)
-        server = create_server(app, host="0.0.0.0", port=8080, threads=8,
+        server = create_server(app, host="0.0.0.0", port=8080, threads=64,
                                max_request_header_size=8192, max_request_body_size=48 * 1024)
         # A failure to revoke an expired peer stops MediaMTX, so leases cannot
         # outlive the process that owns them.
         signaling = Thread(target=server.run, daemon=True)
         signaling.start()
-        while media.poll() is None and signaling.is_alive():
+        while media.poll() is None and (turn is None or turn.poll() is None) and signaling.is_alive():
             relay.reap()
             time.sleep(0.5)
         raise RuntimeError("Camera service exited")
@@ -719,12 +837,15 @@ def main():
         logging.error("Unable to revoke an expired camera peer; stopping the camera relay")
         raise
     finally:
-        media.terminate()
-        try:
-            media.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            media.kill()
-            media.wait()
+        children = [media] if turn is None else [media, turn]
+        for child in children:
+            child.terminate()
+        for child in children:
+            try:
+                child.wait(timeout=2 if turn is not None else 3)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
         if server:
             server.close()
 

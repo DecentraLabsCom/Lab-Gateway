@@ -13,7 +13,7 @@ or commit either `.env` file.
 | `.env` | Gateway origin, edge ports, Compose services, MySQL credentials, operator tokens, Lite trust settings, camera relay network/configuration, FMU, Ops Worker, AAS, and CORS at the edge. | Contract RPC/wallet configuration owned by the `blockchain-services` backend. |
 | `blockchain-services/.env` | Smart-contract/RPC settings, backend wallet behavior, provider features, and backend CORS/security configuration. | Gateway-only OpenResty and Compose orchestration values. |
 | `ops-worker/hosts.json` or configured host catalog | Non-secret Station addresses, telemetry settings, and a `credential_ref`. | Lab ownership/mappings, WinRM or SSH private credentials, or tokens. |
-| `camera-relay/mediamtx.local.yml` | Advanced MediaMTX and WebRTC settings, TURN credentials and optional static camera paths. | Camera assignments and relay-managed camera source credentials, which are stored in the protected `camera-assignments` volume. |
+| `camera-relay/mediamtx.local.yml` | Advanced MediaMTX and WebRTC settings plus optional static camera paths. Choose UDP or TURN as the primary viewer transport in `.env`; LL-HLS remains enabled as fallback. | Camera assignments and relay-managed camera source credentials, which are stored in the protected `camera-assignments` volume. |
 
 The setup scripts protect environment files and state directories. On manual
 installations, restrict access to the deployment operator, keep a secure backup
@@ -304,7 +304,7 @@ failure.
 | `aas` | Bundled BaSyx and MongoDB | Set non-default BaSyx Mongo secrets. Omit it when using a valid configured external AAS. |
 | `certbot` | ACME certificate services | Set `CERTBOT_DOMAINS`, `CERTBOT_EMAIL`, and optionally `CERTBOT_STAGING`. The first domain must match `SERVER_NAME`; HTTP-01 requires public port 80. The deploy hook promotes the managed lineage to `certs/fullchain.pem` and `certs/privkey.pem`, and OpenResty reloads the validated pair automatically. |
 | `cloudflare` / `cloudflare-token` | Cloudflare Tunnel | Choose the profile described by the setup script; do not expose internal services through the tunnel. |
-| `cameras` | Physical laboratory video | Setup can create the private `CAMERA_RELAY_CONFIG`, set `CAMERA_RELAY_BIND_ADDRESS` and `CAMERA_RELAY_PUBLIC_HOSTS`, and persist the profile. UDP 8189 must be reachable by viewers; use TURN when direct UDP is unavailable. See [Physical laboratory cameras](../workflows/physical-lab-cameras.md) for private sources, ICE and Lab Manager setup. |
+| `cameras` | Physical laboratory video | Setup can create the private `CAMERA_RELAY_CONFIG`, set `CAMERA_RELAY_BIND_ADDRESS` and `CAMERA_RELAY_PUBLIC_HOSTS`, and persist the profile. Select UDP 8189 or TURN/TLS on TCP 443 as the primary WebRTC transport; LL-HLS over HTTPS is always enabled as browser fallback. See [Physical laboratory cameras](../workflows/physical-lab-cameras.md) for private sources, ICE and Lab Manager setup. |
 
 The two FMU profiles use the same internal `fmu-runner` alias. Never run them
 together. To test FMU AAS synchronization locally, run `fmu-local-dev` and

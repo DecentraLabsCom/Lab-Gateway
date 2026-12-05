@@ -1035,8 +1035,8 @@ if [ -z "$domain" ]; then
     domain="localhost"
 fi
 
-# Keep the camera transport usable by remote viewers by default, even when
-# the profile is enabled later without rerunning the setup wizard.
+# Seed the UDP viewer defaults; the transport setup below restricts the unused
+# UDP mapping to loopback when TURN is selected.
 camera_bind_default="$(get_env_default "CAMERA_RELAY_BIND_ADDRESS" "$ROOT_ENV_FILE")"
 camera_bind_default="${camera_bind_default:-0.0.0.0}"
 update_env_var "$ROOT_ENV_FILE" "CAMERA_RELAY_BIND_ADDRESS" "$camera_bind_default"
@@ -1453,7 +1453,7 @@ fi
 echo
 echo "Physical Laboratory Cameras"
 echo "============================"
-echo "Camera video uses WebRTC over UDP 8189. Make that port reachable from viewers; setup cannot update external firewalls or NAT."
+echo "Primary WebRTC transport: UDP or TURN/TLS. LL-HLS over HTTPS is the automatic fallback."
 current_compose_profiles="$(get_env_default "COMPOSE_PROFILES" "$ROOT_ENV_FILE" | tr -d '[:space:]')"
 case ",${current_compose_profiles}," in
     *,cameras,*)
@@ -1476,35 +1476,68 @@ else
 fi
 
 if [ "$camera_relay_enabled" = true ]; then
-    camera_bind_default="$(get_env_default "CAMERA_RELAY_BIND_ADDRESS" "$ROOT_ENV_FILE")"
-    camera_bind_default="${camera_bind_default:-0.0.0.0}"
-    echo "0.0.0.0 binds UDP 8189 on every host interface; enter one host IPv4 address to restrict it."
-    read -p "Camera relay UDP 8189 bind IPv4 [${camera_bind_default}]: " camera_bind_address
-    camera_bind_address="${camera_bind_address:-$camera_bind_default}"
-    camera_bind_address=$(echo "$camera_bind_address" | tr -d '[:space:]')
-    if [ -z "$camera_bind_address" ]; then
-        echo "Camera relay bind IPv4 must not be empty." >&2
-        exit 1
+    camera_transport_default="$(get_env_default "CAMERA_RELAY_TRANSPORT" "$ROOT_ENV_FILE")"
+    camera_transport_default="${camera_transport_default:-udp}"
+    camera_transport_default="$(printf '%s' "$camera_transport_default" | tr '[:upper:]' '[:lower:]')"
+    if [ "$camera_transport_default" = hls ]; then
+        echo "LL-HLS is now always enabled as fallback; selecting UDP or TURN as the primary WebRTC transport."
+        camera_transport_default=udp
     fi
-    update_env_var "$ROOT_ENV_FILE" "CAMERA_RELAY_BIND_ADDRESS" "$camera_bind_address"
+    echo "udp: primary WebRTC on UDP 8189 | turn: primary WebRTC via TURN/TLS on shared TCP 443"
+    echo "A failed high profile retries low; if low WebRTC fails, the panel uses LL-HLS. Retry starts again with UDP/TURN."
+    read -p "Camera transport [${camera_transport_default}]: " camera_transport
+    camera_transport="$(printf '%s' "${camera_transport:-$camera_transport_default}" | tr '[:upper:]' '[:lower:]')"
+    case "$camera_transport" in
+        udp|turn) ;;
+        *) echo "Choose udp or turn." >&2; exit 1 ;;
+    esac
+    update_env_var "$ROOT_ENV_FILE" "CAMERA_RELAY_TRANSPORT" "$camera_transport"
+    if [ "$camera_transport" = turn ]; then
+        turn_default="$(get_env_default "CAMERA_TURN_HOST" "$ROOT_ENV_FILE")"
+        turn_default="${turn_default:-turn.$domain}"
+        read -p "TURN DNS hostname [${turn_default}]: " turn_host
+        turn_host="$(printf '%s' "${turn_host:-$turn_default}" | tr '[:upper:]' '[:lower:]')"
+        if [ "$turn_host" = "$(printf '%s' "$domain" | tr '[:upper:]' '[:lower:]')" ] ||
+            ! printf '%s\n' "$turn_host" | grep -Eq '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'; then
+            echo "TURN needs a DNS hostname distinct from the Gateway hostname." >&2
+            exit 1
+        fi
+        update_env_var "$ROOT_ENV_FILE" "CAMERA_TURN_HOST" "$turn_host"
+        update_env_var "$ROOT_ENV_FILE" "CAMERA_RELAY_BIND_ADDRESS" "127.0.0.1"
+        echo "   * UDP 8189 is bound to loopback because TURN uses the shared TCP 443 listener."
+        echo "   * Point $turn_host to the Gateway and provide its TLS certificate in certs/turn/ or in the Gateway TLS pair."
+    fi
+    if [ "$camera_transport" = udp ]; then
+        camera_bind_default="$(get_env_default "CAMERA_RELAY_BIND_ADDRESS" "$ROOT_ENV_FILE")"
+        camera_bind_default="${camera_bind_default:-0.0.0.0}"
+        echo "0.0.0.0 binds UDP 8189 on every host interface; enter one host IPv4 address to restrict it."
+        read -p "Camera relay UDP 8189 bind IPv4 [${camera_bind_default}]: " camera_bind_address
+        camera_bind_address="${camera_bind_address:-$camera_bind_default}"
+        camera_bind_address=$(echo "$camera_bind_address" | tr -d '[:space:]')
+        if [ -z "$camera_bind_address" ]; then
+            echo "Camera relay bind IPv4 must not be empty." >&2
+            exit 1
+        fi
+        update_env_var "$ROOT_ENV_FILE" "CAMERA_RELAY_BIND_ADDRESS" "$camera_bind_address"
 
-    camera_public_hosts_default="$(get_env_default "CAMERA_RELAY_PUBLIC_HOSTS" "$ROOT_ENV_FILE")"
-    camera_public_hosts_default="${camera_public_hosts_default:-$domain}"
-    read -p "Camera relay public hostnames/IPs reachable by viewers [${camera_public_hosts_default}]: " camera_public_hosts
-    camera_public_hosts="${camera_public_hosts:-$camera_public_hosts_default}"
-    camera_public_hosts=$(echo "$camera_public_hosts" | tr -d '[:space:]')
-    if [ -z "$camera_public_hosts" ]; then
-        echo "At least one viewer-reachable camera relay hostname or IP is required." >&2
-        exit 1
+        camera_public_hosts_default="$(get_env_default "CAMERA_RELAY_PUBLIC_HOSTS" "$ROOT_ENV_FILE")"
+        camera_public_hosts_default="${camera_public_hosts_default:-$domain}"
+        read -p "Camera relay public hostnames/IPs reachable by viewers [${camera_public_hosts_default}]: " camera_public_hosts
+        camera_public_hosts="${camera_public_hosts:-$camera_public_hosts_default}"
+        camera_public_hosts=$(echo "$camera_public_hosts" | tr -d '[:space:]')
+        if [ -z "$camera_public_hosts" ]; then
+            echo "At least one viewer-reachable camera relay hostname or IP is required." >&2
+            exit 1
+        fi
+        update_env_var "$ROOT_ENV_FILE" "CAMERA_RELAY_PUBLIC_HOSTS" "$camera_public_hosts"
     fi
-    update_env_var "$ROOT_ENV_FILE" "CAMERA_RELAY_PUBLIC_HOSTS" "$camera_public_hosts"
 
     camera_relay_config="$(get_env_default "CAMERA_RELAY_CONFIG" "$ROOT_ENV_FILE")"
     camera_relay_config="${camera_relay_config:-./camera-relay/mediamtx.local.yml}"
     update_env_var "$ROOT_ENV_FILE" "CAMERA_RELAY_CONFIG" "$camera_relay_config"
     echo "   * The example MediaMTX configuration is created if this path does not exist."
-    echo "   * If UDP 8189 cannot reach viewers directly, configure a reachable TURN server in the MediaMTX file."
 else
+    update_env_var "$ROOT_ENV_FILE" "CAMERA_RELAY_TRANSPORT" "udp"
     echo "   * Camera relay disabled. No camera Compose profile will be started."
 fi
 

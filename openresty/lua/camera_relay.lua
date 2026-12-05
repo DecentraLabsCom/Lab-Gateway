@@ -12,8 +12,9 @@ local viewer_prefix = "/guacamole/cameras/"
 local admin = uri:sub(1, #admin_prefix) == admin_prefix
 local method = ngx.req.get_method()
 local suffix = uri:sub(#(admin and admin_prefix or viewer_prefix) + 1)
+local hls = not admin and suffix:sub(1, 4) == "hls/"
 local route = admin and "admin" or suffix:match("^peers/") and "peer-lease"
-    or suffix:match("^feeds/") and "feed" or "catalog"
+    or hls and "hls" or suffix:match("^feeds/") and "feed" or "catalog"
 local config = ngx.shared.config
 local gateway_id = config:get("gateway_id") or ""
 local origin = ngx.var.http_origin
@@ -69,7 +70,14 @@ local function log_unavailable(reason, target, status, transport, transport_deta
     ngx.log(ngx.ERR, message .. " route=" .. route .. " method=" .. method)
 end
 
-if ngx.var.args or #suffix > 180 or not suffix:match("^[a-z0-9/%-]*$") then
+local query = ngx.var.args
+if hls then
+    if method ~= "GET" then return ngx.exit(405) end
+    if not suffix:match("^hls/[a-z0-9%-]+/[a-z]+/[%w_%-]+%.[a-z0-9]+$") or #suffix > 180
+        or (query and (#query > 128 or not query:match("^[%w_=&]+$"))) then
+        return ngx.exit(400)
+    end
+elseif query or #suffix > 180 or not suffix:match("^[a-z0-9/%-]*$") then
     return ngx.exit(400)
 end
 if method ~= "GET" and (ngx.var.http_x_camera_request ~= "1"
@@ -165,6 +173,7 @@ local response, err = client:request_uri(upstream_url, {
     method = method,
     headers = headers,
     body = body,
+    query = query,
     keepalive_timeout = 10000,
     keepalive_pool = 8,
 })

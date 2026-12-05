@@ -555,6 +555,50 @@ def test_offer_rejects_wrong_content_type_non_video_sdp_and_large_body(service):
     assert offer(client, viewer, data=b"v=0\r\nm=video 9 RTP\r\n" + b"a" * (49 * 1024)).status_code == 413
 
 
+def test_hls_checks_assignment_before_forwarding_each_asset(service):
+    relay, _, admin, viewer, _ = service
+    client = create_app(relay, admin["X-Camera-Key"], transport="hls").test_client()
+    calls = []
+
+    def read(path, asset, parameters):
+        calls.append((path, asset, parameters))
+        return 200, "application/vnd.apple.mpegurl", b"#EXTM3U\n"
+
+    relay.media.hls = read
+    url = "/viewer/hls/bench/low/index.m3u8?_HLS_msn=12&_HLS_part=3&_HLS_skip=YES"
+    assert client.get(url).status_code == 401
+    assert client.get(url, headers={**viewer, "X-Camera-Connection": "6"}).status_code == 404
+    response = client.get(url, headers=viewer)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.data == b"#EXTM3U\n"
+    assert calls == [("cam-bench-low", "index.m3u8", {"_HLS_msn": "12", "_HLS_part": "3", "_HLS_skip": "YES"})]
+
+
+@pytest.mark.parametrize("suffix", ["index.html", "a.mp4?token=forged", "index.m3u8?_HLS_msn=1&_HLS_msn=2"])
+def test_hls_rejects_unexpected_files_and_queries(service, suffix):
+    relay, _, admin, viewer, _ = service
+    client = create_app(relay, admin["X-Camera-Key"], transport="hls").test_client()
+    assert client.get(f"/viewer/hls/bench/low/{suffix}", headers=viewer).status_code == 400
+
+
+def test_turn_issues_relay_only_credentials_after_assignment_check(service):
+    relay, _, admin, viewer, _ = service
+    client = create_app(relay, admin["X-Camera-Key"], transport="turn", turn_host="turn.example.com",
+                        turn_secret="temporary-shared-secret").test_client()
+    url = "/viewer/feeds/bench/low"
+    assert client.get(url, headers={**viewer, "X-Camera-Lab": "13"}).status_code == 404
+    config = client.get(url, headers=viewer).json
+    assert config is not None
+    assert config["iceTransportPolicy"] == "relay"
+    server, = config["iceServers"]
+    assert server["urls"] == "turns:turn.example.com:443?transport=tcp"
+    assert int(server["username"].split(":", 1)[0]) <= int(viewer["X-Camera-Expires"])
+    expected = camera_relay.base64.b64encode(camera_relay.hmac.digest(
+        b"temporary-shared-secret", server["username"].encode(), "sha1"))
+    assert server["credential"] == expected.decode()
+
+
 def test_media_failure_cleans_up_peer_and_returns_service_unavailable(service, caplog):
     relay, client, _, viewer, _ = service
     relay.media.offer = lambda *_args: (_ for _ in ()).throw(MediaError("offline"))

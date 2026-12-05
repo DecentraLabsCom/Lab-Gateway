@@ -43,6 +43,17 @@ RUN set -eux; \
 # OpenSSL libraries shipped in this OpenResty image.
 RUN luajit -e 'assert(require("resty.openssl.cipher"))'
 
+# Serve the HLS player and its worker from the Gateway's own origin.
+RUN set -eux; \
+    curl --fail --location --retry 5 --retry-all-errors --connect-timeout 15 --max-time 120 \
+      -o /tmp/hls.tgz https://registry.npmjs.org/hls.js/-/hls.js-1.7.4.tgz; \
+    echo 'dc697119d3ef4f6607bd060eb7ec8ecd3fc3122a2bfea255348ca51c0efb9207a805375042a8bbd06c1e7cd11498741e346ca30bc53adbe6ebbaa5bf4e99beb6  /tmp/hls.tgz' | sha512sum -c -; \
+    mkdir -p /etc/openresty/vendor; \
+    tar -xzf /tmp/hls.tgz -C /etc/openresty/vendor --strip-components=2 \
+      package/dist/hls.min.mjs package/dist/hls.worker.js; \
+    tar -xOzf /tmp/hls.tgz package/LICENSE > /etc/openresty/vendor/hls.LICENSE; \
+    rm /tmp/hls.tgz
+
 # Directory for custom scripts and SSL certificates
 RUN mkdir -p /etc/openresty/lua /etc/openresty/jwt-keys /etc/ssl/private /var/lib/openresty/fmu-access \
     /var/www/digital-twin-assets \
@@ -52,6 +63,7 @@ RUN mkdir -p /etc/openresty/lua /etc/openresty/jwt-keys /etc/ssl/private /var/li
 
 # Copy SSL initialization script
 COPY init-ssl.sh /usr/local/bin/init-ssl.sh
+COPY init-camera-transport.sh /usr/local/bin/init-camera-transport.sh
 COPY init-ssl-secrets.sh /usr/local/bin/init-ssl-secrets.sh
 COPY init-ssl-tls.sh /usr/local/bin/init-ssl-tls.sh
 COPY init-ssl-jwt-sync.sh /usr/local/bin/init-ssl-jwt-sync.sh
