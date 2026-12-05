@@ -1,5 +1,5 @@
 import { cameraStats, qualityOf } from './guacamole-camera-quality.js';
-import { createCameraPanelPosition } from './guacamole-camera-panel-position.js';
+import { createCameraPanelPosition } from './guacamole-camera-panel-position.js?v=camera-panel-layout-v10';
 
 const root = '/guacamole/cameras/';
 const requestHeader = { 'X-Camera-Request': '1' };
@@ -368,7 +368,7 @@ function loadStyles() {
         styles = new Promise((resolve, reject) => {
             const stylesheet = node('link');
             stylesheet.rel = 'stylesheet';
-            stylesheet.href = '/assets/css/guacamole-cameras.css?v=camera-panel-layout-v9';
+            stylesheet.href = '/assets/css/guacamole-cameras.css?v=camera-panel-layout-v10';
             stylesheet.addEventListener('load', resolve, { once: true });
             stylesheet.addEventListener('error', () => {
                 stylesheet.remove();
