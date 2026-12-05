@@ -57,7 +57,7 @@ ngx.print([[
     if (!Number.isFinite(gatewayNowMs)) {
         return;
     }
-    const returnAtMs = Date.now() + Math.max(0, expiresAtMs - gatewayNowMs - 10000);
+    const returnAtMs = Date.now() + Math.max(0, expiresAtMs - gatewayNowMs - 2000);
 
     const marketplaceUrl = ]] .. marketplace_literal .. [[;
     const returnToMarketplace = function () {
