@@ -341,8 +341,14 @@ function cameraPanel(cameras, maxProfile) {
     window.addEventListener('resize', sizePanel);
     document.addEventListener('fullscreenchange', attach);
     document.addEventListener('visibilitychange', visibility);
-    const panelObserver = new ResizeObserver(clamp);
+    const panelObserver = new ResizeObserver(entries => {
+        for (const entry of entries) {
+            if (entry.target === panel) clamp();
+            else if (!content.hidden && panelHeight !== null) sizePanel();
+        }
+    });
     panelObserver.observe(panel);
+    feeds.forEach(feed => panelObserver.observe(feed.details));
     attach();
     return dispose;
 }
@@ -355,7 +361,7 @@ function loadStyles() {
         styles = new Promise((resolve, reject) => {
             const stylesheet = node('link');
             stylesheet.rel = 'stylesheet';
-            stylesheet.href = '/assets/css/guacamole-cameras.css?v=camera-panel-layout-v5';
+            stylesheet.href = '/assets/css/guacamole-cameras.css?v=camera-panel-layout-v6';
             stylesheet.addEventListener('load', resolve, { once: true });
             stylesheet.addEventListener('error', () => {
                 stylesheet.remove();
