@@ -4,6 +4,9 @@ local ngx_factory = require "tests.helpers.ngx_stub"
 local function signal(options)
     local calls = {}
     local ngx = ngx_factory.new({ method = options.method or "GET" })
+    ngx.log = function(level, message)
+        ngx._logs[#ngx._logs + 1] = { level = level, message = tostring(message) }
+    end
     ngx.var.uri = options.uri or "/guacamole/cameras/feeds/workbench/low"
     ngx.var.http_host = "gateway.example"
     ngx.var.http_origin = options.origin
@@ -127,26 +130,48 @@ runner.describe("Camera relay signaling", function()
     end)
 
     runner.it("returns service unavailable when Ops reservation lookup is unavailable", function()
-        local ngx, calls = signal({ reserved = true, booking_status = 500 })
+        local ngx, calls = signal({ reserved = true, booking_status = 500, method = "POST",
+            uri = "/guacamole/cameras/peers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" })
         runner.assert.equals(503, ngx._exit_code)
         runner.assert.equals(1, #calls)
+        runner.assert.equals(true, ngx._logs[1].message:find(
+            "camera signaling 503 reason=reservation-check status=500 route=peer-lease method=POST", 1, true) ~= nil)
+        runner.assert.equals(false, ngx._logs[1].message:find("aaaaaaaa", 1, true) ~= nil)
     end)
 
     runner.it("returns service unavailable when the Ops Worker request has no response", function()
-        local ngx = signal({ reserved = true, booking_unavailable = true })
+        local ngx = signal({ reserved = true, booking_unavailable = true, method = "POST",
+            uri = "/guacamole/cameras/peers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" })
         runner.assert.equals(503, ngx._exit_code)
+        runner.assert.equals(true, ngx._logs[1].message:find(
+            "camera signaling 503 reason=reservation-check status=no-response route=peer-lease method=POST", 1, true) ~= nil)
     end)
 
     runner.it("requires the internal service key before proxying", function()
         local ngx, calls = signal({ key_missing = true, uri = "/ops/cameras/sources" })
         runner.assert.equals(503, ngx._exit_code)
         runner.assert.equals(0, #calls)
+        runner.assert.equals(true, ngx._logs[1].message:find(
+            "camera signaling 503 reason=internal-key-missing route=admin method=GET", 1, true) ~= nil)
     end)
 
     runner.it("returns service unavailable when the camera relay has no response", function()
-        local ngx, calls = signal({ reserved = true, cached = true, relay_unavailable = true })
+        local ngx, calls = signal({ reserved = true, cached = true, relay_unavailable = true, method = "POST",
+            uri = "/guacamole/cameras/peers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" })
         runner.assert.equals(503, ngx._exit_code)
         runner.assert.equals(1, #calls)
+        runner.assert.equals(true, ngx._logs[1].message:find(
+            "camera signaling 503 reason=upstream-no-response target=camera-relay route=peer-lease method=POST", 1, true) ~= nil)
+    end)
+
+    runner.it("logs an upstream service error without exposing the response body", function()
+        local ngx = signal({ reserved = true, cached = true, method = "POST",
+            uri = "/guacamole/cameras/peers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            relay_response = { status = 503, body = "sensitive-upstream-detail", headers = {} } })
+        runner.assert.equals(503, ngx.status)
+        runner.assert.equals(true, ngx._logs[1].message:find(
+            "camera signaling 503 reason=upstream-status status=503 target=camera-relay route=peer-lease method=POST", 1, true) ~= nil)
+        runner.assert.equals(false, ngx._logs[1].message:find("sensitive-upstream-detail", 1, true) ~= nil)
     end)
 
     runner.it("rejects malformed camera signaling paths before network access", function()

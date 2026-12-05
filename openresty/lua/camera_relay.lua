@@ -12,9 +12,22 @@ local viewer_prefix = "/guacamole/cameras/"
 local admin = uri:sub(1, #admin_prefix) == admin_prefix
 local method = ngx.req.get_method()
 local suffix = uri:sub(#(admin and admin_prefix or viewer_prefix) + 1)
+local route = admin and "admin" or suffix:match("^peers/") and "peer-lease"
+    or suffix:match("^feeds/") and "feed" or "catalog"
 local config = ngx.shared.config
 local gateway_id = config:get("gateway_id") or ""
 local origin = ngx.var.http_origin
+
+local function log_unavailable(reason, target, status)
+    local message = "camera signaling 503 reason=" .. reason
+    if status ~= nil then
+        message = message .. " status=" .. tostring(status)
+    end
+    if target then
+        message = message .. " target=" .. target
+    end
+    ngx.log(ngx.ERR, message .. " route=" .. route .. " method=" .. method)
+end
 
 if ngx.var.args or #suffix > 180 or not suffix:match("^[a-z0-9/%-]*$") then
     return ngx.exit(400)
@@ -26,6 +39,7 @@ end
 
 local key = os.getenv("OPS_INTERNAL_AUTH_TOKEN") or ""
 if key == "" then
+    log_unavailable("internal-key-missing")
     return ngx.exit(503)
 end
 local function authorize_reservation(ctx)
@@ -49,7 +63,11 @@ local function authorize_reservation(ctx)
         cache:set(cache_key, true, 5)
         return 204
     end
-    return response and response.status == 403 and 403 or 503
+    if response and response.status == 403 then
+        return 403
+    end
+    log_unavailable("reservation-check", "ops-worker", response and response.status or "no-response")
+    return 503
 end
 
 local station_route = admin and suffix:sub(1, 9) == "stations/"
@@ -100,7 +118,11 @@ local response = client:request_uri(upstream_url, {
     keepalive_pool = 8,
 })
 if not response then
+    log_unavailable("upstream-no-response", station_route and "ops-worker" or "camera-relay")
     return ngx.exit(503)
+end
+if response.status >= 500 then
+    log_unavailable("upstream-status", station_route and "ops-worker" or "camera-relay", response.status)
 end
 
 ngx.status = response.status
