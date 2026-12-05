@@ -28,10 +28,11 @@ function collectCandidates(peer) {
 }
 
 class CameraFeed {
-    constructor(camera, maxProfile, hlsFallback) {
+    constructor(camera, maxProfile, hlsFallback, transportPreference) {
         this.camera = camera;
         this.maxProfile = maxProfile;
         this.hlsFallback = hlsFallback;
+        this.transportPreference = transportPreference;
         this.current = null;
         this.upgradeAfter = 0;
         this.details = node('details');
@@ -40,6 +41,8 @@ class CameraFeed {
         this.video.muted = true;
         this.video.autoplay = true;
         this.video.playsInline = true;
+        this.video.addEventListener('loadedmetadata', () => this.fitPlayer());
+        this.video.addEventListener('resize', () => this.fitPlayer());
         this.status = node('span', '', 'dlabs-camera-status');
         this.status.setAttribute('role', 'status');
         this.player.append(this.video, this.status);
@@ -52,6 +55,29 @@ class CameraFeed {
             if (this.details.open && !this.details.closest('[hidden]') && !document.hidden) this.start('low');
             else this.stop();
         });
+    }
+
+    fitPlayer() {
+        const videoWidth = this.video.videoWidth;
+        const videoHeight = this.video.videoHeight;
+        if (!videoWidth || !videoHeight) return;
+
+        const detailsStyle = getComputedStyle(this.details);
+        const horizontalPadding = parseFloat(detailsStyle.paddingLeft) + parseFloat(detailsStyle.paddingRight);
+        const availableWidth = Math.max(0, this.details.clientWidth - horizontalPadding);
+        const maxHeight = Math.max(0, window.innerHeight * 0.6);
+        if (!availableWidth || !maxHeight) return;
+
+        const ratio = videoWidth / videoHeight;
+        const width = Math.min(availableWidth, maxHeight * ratio);
+        const currentWidth = parseFloat(this.player.style.width);
+        if (!Number.isFinite(currentWidth) || Math.abs(currentWidth - width) > 0.5) {
+            this.player.style.width = `${width}px`;
+        }
+        const aspectRatio = `${videoWidth} / ${videoHeight}`;
+        if (this.player.style.aspectRatio !== aspectRatio) {
+            this.player.style.aspectRatio = aspectRatio;
+        }
     }
 
     stop() {
@@ -87,7 +113,9 @@ class CameraFeed {
         const state = {
             profile,
             goodSamples: 0,
-            transport: !window.RTCPeerConnection && this.hlsFallback ? 'hls' : 'webrtc',
+            transport: this.hlsFallback && (!window.RTCPeerConnection || this.transportPreference.preferHls)
+                ? 'hls'
+                : 'webrtc',
         };
         this.current = state;
         const endpoint = `${root}feeds/${this.camera.id}/${profile}`;
@@ -156,6 +184,7 @@ class CameraFeed {
         const events = { signal: state.mediaEvents.signal };
         this.video.addEventListener('playing', () => {
             if (this.current !== state) return;
+            this.transportPreference.preferHls = true;
             clearTimeout(state.connectTimer);
             this.video.hidden = false;
             this.status.textContent = '';
@@ -278,7 +307,8 @@ function cameraPanel(cameras, maxProfile, hlsFallback) {
     const content = node('div', '', 'dlabs-camera-content');
     content.id = 'dlabs-camera-content';
     content.hidden = true;
-    const feeds = cameras.map(camera => new CameraFeed(camera, maxProfile, hlsFallback));
+    const transportPreference = { preferHls: false };
+    const feeds = cameras.map(camera => new CameraFeed(camera, maxProfile, hlsFallback, transportPreference));
     content.append(...feeds.map(feed => feed.details));
     const resize = node('button', '↘', 'dlabs-camera-handle dlabs-camera-resize');
     resize.type = 'button';
@@ -399,6 +429,7 @@ function cameraPanel(cameras, maxProfile, hlsFallback) {
         clamp();
     }
     function visibility() {
+        // Stop hidden-page streams to release bandwidth and relay resources.
         if (document.hidden) feeds.forEach(feed => feed.stop());
         else if (!content.hidden) feeds.filter(feed => feed.details.open).forEach(feed => feed.start('low'));
     }
@@ -424,7 +455,10 @@ function cameraPanel(cameras, maxProfile, hlsFallback) {
     const panelObserver = new ResizeObserver(entries => {
         for (const entry of entries) {
             if (entry.target === panel) clamp();
-            else if (!content.hidden && panelHeight !== null) sizePanel();
+            else {
+                feeds.find(feed => feed.details === entry.target)?.fitPlayer();
+                if (!content.hidden && panelHeight !== null) sizePanel();
+            }
         }
     });
     panelObserver.observe(panel);
@@ -441,7 +475,7 @@ function loadStyles() {
         styles = new Promise((resolve, reject) => {
             const stylesheet = node('link');
             stylesheet.rel = 'stylesheet';
-            stylesheet.href = '/assets/css/guacamole-cameras.css?v=camera-panel-layout-v10';
+            stylesheet.href = '/assets/css/guacamole-cameras.css?v=camera-panel-layout-v11';
             stylesheet.addEventListener('load', resolve, { once: true });
             stylesheet.addEventListener('error', () => {
                 stylesheet.remove();

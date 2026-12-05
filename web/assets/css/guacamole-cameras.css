@@ -59,7 +59,7 @@
 .dlabs-camera-content { height: auto; overflow: auto; overscroll-behavior: contain; background: rgba(25, 36, 45, 0.4); backdrop-filter: blur(2px); }
 .dlabs-camera-content details { padding: 4px 8px; border-top: 1px solid #536470; }
 .dlabs-camera-content summary { padding: 4px 0; cursor: pointer; overflow-wrap: anywhere; }
-.dlabs-camera-player { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 60vh; overflow: hidden; background: #000; }
+.dlabs-camera-player { position: relative; width: 100%; max-width: 100%; aspect-ratio: 16 / 9; max-height: 60vh; margin-inline: auto; overflow: hidden; background: #000; }
 .dlabs-camera-player video { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
 .dlabs-camera-player .dlabs-camera-status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; margin: 0; padding: 8px; text-align: center; }
 .dlabs-camera-player .dlabs-camera-status:empty { display: none; }

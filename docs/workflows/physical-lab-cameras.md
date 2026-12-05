@@ -69,8 +69,16 @@ camera assignments on each access Gateway.
    when quality is good. If an active high-profile WebRTC stream has poor
    quality, it downgrades to WebRTC `low`. If WebRTC cannot connect, the panel
    switches directly to LL-HLS over HTTPS using the same profile (`high` or
-   `low`). A browser without WebRTC starts with LL-HLS `low`. **Retry** starts
-   again with the selected WebRTC transport and profile `low`.
+   `low`). Once LL-HLS begins playback successfully, it becomes the preferred
+   transport for subsequent camera starts in that Guacamole panel session,
+   including **Retry** and reconnects after the browser tab becomes visible
+   again. A browser without WebRTC starts with LL-HLS `low`. Otherwise, **Retry**
+   starts at `low` using WebRTC until LL-HLS has succeeded once.
+
+   When the browser marks the Guacamole tab hidden, the panel closes active
+   camera streams to release bandwidth and relay resources. It reconnects
+   expanded feeds at `low` when the tab becomes visible again, using the
+   preferred transport for that panel session.
 
    For `turn`, point the TURN hostname directly at the Gateway, without an
    HTTP-only proxy. Both `HTTPS_PORT` and `OPENRESTY_BIND_HTTPS_PORT` must be
