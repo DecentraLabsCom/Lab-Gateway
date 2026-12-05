@@ -9,6 +9,7 @@
     background: transparent;
     border: 1px solid #536470;
     border-radius: 8px;
+    overflow: hidden;
     box-shadow: 0 2px 12px #0006;
     font: 14px/1.35 system-ui, sans-serif;
     user-select: none;
