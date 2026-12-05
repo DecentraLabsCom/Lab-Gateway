@@ -264,7 +264,9 @@ function cameraPanel(cameras, maxProfile) {
         event.stopPropagation();
     }
 
+    let movedWhileExpanded = false;
     gesture(move, (rectangle, dx, dy) => {
+        if (!content.hidden && (dx !== 0 || dy !== 0)) movedWhileExpanded = true;
         panel.style.left = `${rectangle.left + dx}px`;
         panel.style.top = `${rectangle.top + dy}px`;
         clamp();
@@ -300,7 +302,12 @@ function cameraPanel(cameras, maxProfile) {
     }));
     toggle.addEventListener('click', () => {
         const opening = content.hidden;
-        if (opening) position.rememberCollapsed();
+        if (opening) {
+            position.rememberCollapsed();
+            movedWhileExpanded = false;
+        } else if (movedWhileExpanded) {
+            position.rememberExpandedCorner(innerWidth, innerHeight);
+        }
         content.hidden = !content.hidden;
         resize.hidden = content.hidden;
         footer.hidden = content.hidden;
@@ -361,7 +368,7 @@ function loadStyles() {
         styles = new Promise((resolve, reject) => {
             const stylesheet = node('link');
             stylesheet.rel = 'stylesheet';
-            stylesheet.href = '/assets/css/guacamole-cameras.css?v=camera-panel-layout-v7';
+            stylesheet.href = '/assets/css/guacamole-cameras.css?v=camera-panel-layout-v8';
             stylesheet.addEventListener('load', resolve, { once: true });
             stylesheet.addEventListener('error', () => {
                 stylesheet.remove();
