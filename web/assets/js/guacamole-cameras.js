@@ -285,8 +285,8 @@ function cameraPanel(cameras, maxProfile) {
             content.style.height = 'auto';
             const naturalHeight = content.scrollHeight;
             content.style.height = previousHeight;
-            const safetyMargin = 32;
-            const minimumHeight = Math.min(maxContentHeight, naturalHeight + safetyMargin);
+            const requiredHeight = Math.ceil(naturalHeight) + 1;
+            const minimumHeight = Math.min(maxContentHeight, requiredHeight);
             content.style.height = `${Math.min(maxContentHeight, Math.max(minimumHeight, panelHeight))}px`;
         }
         clamp();
@@ -368,7 +368,7 @@ function loadStyles() {
         styles = new Promise((resolve, reject) => {
             const stylesheet = node('link');
             stylesheet.rel = 'stylesheet';
-            stylesheet.href = '/assets/css/guacamole-cameras.css?v=camera-panel-layout-v8';
+            stylesheet.href = '/assets/css/guacamole-cameras.css?v=camera-panel-layout-v9';
             stylesheet.addEventListener('load', resolve, { once: true });
             stylesheet.addEventListener('error', () => {
                 stylesheet.remove();
