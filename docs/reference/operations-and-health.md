@@ -77,6 +77,13 @@ access and other required services are healthy. **Understood** dismisses the
 displayed notice for the current browser and Gateway origin. Each notice has its
 own acknowledgement, and a changed count brings back the corresponding notice.
 
+When `institutional_transactions_gas_funding_required` is nonzero, the pages
+show an action-required notice to fund the signing wallet on the network
+recorded for the affected outbox entries. If an entry is `STUCK_UNKNOWN`, follow
+the durable transaction recovery procedure. Acknowledging the notice hides it
+in that browser; Gateway readiness remains degraded until the blocker is
+resolved.
+
 The backend retains orphaned events in its journal. The
 `contract_events_reorg_pending` count identifies events whose affected blocks
 still need to be replayed and keeps readiness degraded while recovery is

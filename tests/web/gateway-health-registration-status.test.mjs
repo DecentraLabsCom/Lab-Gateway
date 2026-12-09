@@ -92,7 +92,7 @@ async function renderHealth(details, retryDetails = details) {
   await new Promise((resolve) => setTimeout(resolve, 25));
   return {
     statusText, serviceGrid: elements.get('serviceGrid'), notices: window.GatewayStatusNotices,
-    detailReads, noticeBanner, noticeTitle, acknowledge,
+    detailReads, noticeBanner, noticeTitle, noticeMessage, acknowledge,
   };
 }
 
@@ -134,7 +134,8 @@ function healthWithQueues(overrides = {}) {
     rpc_up: true, private_key_present: true, marketplace_key_cached: true, database_up: true,
     wallet_configured: true, treasury_configured: true, reservation_capacity_lock: { get_lock_available: true },
     nonce_backlog: 0, access_deliveries_stuck: 0, session_started_unknown: 0, session_started_failed: 0,
-    institutional_transactions_stuck: 0, contract_events_dead_letter: 0, contract_events_orphaned: 0,
+    institutional_transactions_stuck: 0, institutional_transactions_gas_funding_required: 0,
+    contract_events_dead_letter: 0, contract_events_orphaned: 0,
     contract_events_reorg_pending: 0, reservation_confirmations_pending: 18, queue_health_errors: {},
     ...overrides,
   });
@@ -178,6 +179,33 @@ test('recognizes recovered reorgs separately from session failures and never dis
   const recovered = await renderHealth(healthWithQueues({ contract_events_orphaned: 1 }));
   assert.equal(recovered.statusText.textContent, 'Gateway Available · Notice');
   assert.equal(recovered.noticeBanner.hidden, false);
+});
+
+test('shows a gas funding action while keeping degraded health after acknowledgement', async () => {
+  const data = healthWithQueues({
+    status: 'DEGRADED',
+    institutional_transactions_stuck: 2,
+    institutional_transactions_gas_funding_required: 2,
+  });
+  const { statusText, noticeBanner, noticeTitle, noticeMessage, acknowledge } = await renderHealth(data);
+
+  assert.equal(statusText.textContent, 'Gateway Partially Available');
+  assert.equal(noticeTitle.textContent, 'Signing wallet needs gas');
+  assert.match(noticeMessage.textContent, /native funds for gas/i);
+  assert.match(noticeMessage.textContent, /fund.*wallet/i);
+  assert.match(noticeMessage.textContent, /network recorded/i);
+  assert.match(noticeMessage.textContent, /STUCK_UNKNOWN.*recovery procedure/i);
+  acknowledge();
+  assert.equal(noticeBanner.hidden, true);
+  assert.equal(statusText.textContent, 'Gateway Partially Available');
+});
+
+test('does not infer gas shortage from an unrelated institutional transaction blocker', async () => {
+  const data = healthWithQueues({ status: 'DEGRADED', institutional_transactions_stuck: 1 });
+  const { statusText, noticeBanner } = await renderHealth(data);
+
+  assert.equal(statusText.textContent, 'Gateway Partially Available');
+  assert.equal(noticeBanner.hidden, true);
 });
 
 test('renders provider as not applicable in consumer-only mode', async () => {

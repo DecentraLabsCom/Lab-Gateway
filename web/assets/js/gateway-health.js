@@ -62,12 +62,18 @@ document.addEventListener('DOMContentLoaded', () => {
         const statusVal = (data.status || '').toString().toUpperCase();
         const configurationUnknown = data.public === true;
         statusNotices.clearIfResolved(data);
-        const { notices } = statusNotices.assess(data);
+        const healthAssessment = statusNotices.assess(data);
+        const { notices } = healthAssessment;
         const notice = statusNotices.visibleNotice(notices);
-        const noticeState = notices.length ? { visible: Boolean(notice) } : null;
+        const noticeState = notices.length ? {
+            visible: Boolean(notice),
+            preservesDegraded: healthAssessment.preservesDegraded === true
+        } : null;
         renderStatusNotice(notice);
 
-        if (noticeState) {
+        if (noticeState?.preservesDegraded) {
+            setStatus('Gateway Partially Available', 'partial');
+        } else if (noticeState) {
             setStatus(
                 notice ? 'Gateway Available · Notice' : 'Gateway Available',
                 notice ? 'notice' : 'online'
@@ -104,6 +110,9 @@ document.addEventListener('DOMContentLoaded', () => {
     function renderStatusNotice(notice) {
         activeNotice = notice;
         if (!statusNotice) return;
+        statusNotice.className = notice?.preservesDegraded
+            ? 'status-notice action-required'
+            : 'status-notice';
         if (!notice) {
             statusNotice.hidden = true;
             return;
@@ -142,6 +151,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function blockchainHealthTag(blockchain, noticeState) {
+        if (noticeState?.preservesDegraded) {
+            const details = blockchain?.details;
+            if (details?.rpc_up === false) return { cls: 'warn', text: 'RPC unavailable' };
+            return summaryTag(blockchain?.ok === true, details?.status || blockchain?.status);
+        }
         if (noticeState) {
             return noticeState.visible ? { cls: 'info', text: 'Notice' } : { cls: 'ok', text: 'Available' };
         }

@@ -3,9 +3,14 @@
 
     const storageKeys = {
         session: 'decentralabs.gateway.status-notice.ack.v1',
-        reorg: 'decentralabs.gateway.status-notice.reorg.ack.v1'
+        reorg: 'decentralabs.gateway.status-notice.reorg.ack.v1',
+        gas: 'decentralabs.gateway.status-notice.gas.ack.v1'
     };
-    const countFields = { session: 'session_started_failed', reorg: 'contract_events_orphaned' };
+    const countFields = {
+        session: 'session_started_failed',
+        reorg: 'contract_events_orphaned',
+        gas: 'institutional_transactions_gas_funding_required'
+    };
     const acknowledgements = new Map();
     const RPC_RETRY_DELAY_MS = 5000;
 
@@ -14,7 +19,7 @@
     }
 
     function assess(data) {
-        const result = { notices: [], rpcOnly: false };
+        const result = { notices: [], rpcOnly: false, preservesDegraded: false };
         if (data?.public || data?.lite || data?.mode === 'lite' || !['UP', 'PARTIAL'].includes(data?.status)) {
             return result;
         }
@@ -37,6 +42,24 @@
             requiredBackendChecks.push(details.private_key_present, details.reservation_capacity_lock?.get_lock_available);
         }
         if (requiredBackendChecks.some(value => value !== true)) return result;
+
+        const stuckTransactions = count(details.institutional_transactions_stuck);
+        const gasFundingRequired = count(details.institutional_transactions_gas_funding_required);
+        if (data.status === 'PARTIAL' && details.status === 'DEGRADED'
+            && stuckTransactions !== null && gasFundingRequired !== null
+            && gasFundingRequired > 0 && gasFundingRequired <= stuckTransactions) {
+            const label = gasFundingRequired === 1
+                ? 'One blocked transaction'
+                : `${gasFundingRequired} blocked transactions`;
+            result.preservesDegraded = true;
+            result.notices.push({
+                type: 'gas',
+                id: `transaction-gas-funding:${gasFundingRequired}`,
+                title: 'Signing wallet needs gas',
+                message: `The last broadcast error for ${label.toLowerCase()} reports insufficient native funds for gas. Fund the signing wallet on the network recorded for those transactions. If an entry is STUCK_UNKNOWN, follow the durable transaction recovery procedure. Gateway readiness remains degraded until the blocker is resolved.`,
+                preservesDegraded: true
+            });
+        }
 
         const queueCounters = [
             'nonce_backlog', 'access_deliveries_stuck', 'session_started_unknown',

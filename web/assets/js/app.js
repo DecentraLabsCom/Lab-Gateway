@@ -236,7 +236,9 @@ document.addEventListener('DOMContentLoaded', function() {
         const liteMode = data.lite === true || mode === 'lite';
         const statusValue = (data.status || '').toString().toUpperCase();
         statusNotices.clearIfResolved(data);
-        const { notices } = statusNotices.assess(data);
+        const healthAssessment = statusNotices.assess(data);
+        const { notices } = healthAssessment;
+        const preservesDegraded = healthAssessment.preservesDegraded === true;
         const notice = statusNotices.visibleNotice(notices);
         renderMainStatusNotice(notice);
 
@@ -259,7 +261,7 @@ document.addEventListener('DOMContentLoaded', function() {
             } else {
                 missingItems.push({ text: 'Lite issuer/public key trust failed', href: '/gateway-health/' });
             }
-        } else if (notices.length && !blockchain.ok) {
+        } else if (notices.length && !blockchain.ok && !preservesDegraded) {
             okItems.push('Blockchain services reachable');
         } else if (blockchain.ok === true) {
             okItems.push('Blockchain services operative');
@@ -312,7 +314,7 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         }
 
-        if (notices.length && missingItems.length === 0) {
+        if (notices.length && missingItems.length === 0 && !preservesDegraded) {
             statusIndicator.className = notice ? 'status-indicator notice' : 'status-indicator online';
             statusText.textContent = notice ? 'Gateway Available · Notice' : 'Gateway Available';
         } else if (statusValue === 'UP') {
@@ -337,6 +339,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function renderMainStatusNotice(notice) {
         if (!statusNoticeBanner) return;
+        statusNoticeBanner.className = notice?.preservesDegraded
+            ? 'status-notice action-required'
+            : 'status-notice';
         statusNoticeBanner.hidden = !notice;
         if (!notice) return;
         statusNoticeBanner.querySelector('.status-notice-title').textContent = notice.title;
@@ -507,6 +512,9 @@ function openStatusModal(details) {
     okList.innerHTML = '';
     badList.innerHTML = '';
 
+    noticePanel.className = notice?.preservesDegraded
+        ? 'status-notice action-required'
+        : 'status-notice';
     noticePanel.hidden = !notice;
     if (notice) {
         noticePanel.querySelector('.status-notice-title').textContent = notice.title;

@@ -443,6 +443,20 @@ body {
     color: var(--primary-color);
 }
 
+.status-notice.action-required {
+    border-color: #ffa500;
+    background: rgba(255, 165, 0, 0.1);
+}
+
+.status-notice.action-required .status-notice-title {
+    color: #ffa500;
+}
+
+.status-notice.action-required .notice-acknowledge {
+    border-color: #ffa500;
+    color: #ffa500;
+}
+
 .status-notice-message {
     margin: 4px 0 0;
     line-height: 1.5;
