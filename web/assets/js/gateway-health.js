@@ -4,44 +4,42 @@ document.addEventListener('DOMContentLoaded', () => {
     const topGrid = document.getElementById('topGrid');
     const serviceGrid = document.getElementById('serviceGrid');
     const infraSection = document.getElementById('infraSection');
+    const statusNotice = document.getElementById('statusNotice');
+    const statusNotices = window.GatewayStatusNotices;
+    const loadGatewayHealth = statusNotices.createHealthLoader();
+    let lastHealthData = null;
+    let activeNotice = null;
+    let checkingRpc = false;
+
+    document.getElementById('statusNoticeAcknowledge')?.addEventListener('click', () => {
+        if (!activeNotice) return;
+        statusNotices.acknowledge(activeNotice);
+        render(lastHealthData);
+        if (!activeNotice) document.getElementById('healthSummaryTitle')?.focus();
+    });
+
+    window.addEventListener('storage', event => {
+        if (!checkingRpc && lastHealthData && statusNotices.isStorageKey(event.key)) render(lastHealthData);
+    });
 
     loadHealth();
+    window.setInterval(loadHealth, 30000);
 
-    function loadHealth() {
-        setChecking();
-        fetch('/gateway/health')
-            .then(res => res.text())
-            .then(text => {
-                let data = {};
-                try {
-                    data = text ? JSON.parse(text) : {};
-                } catch (e) {
-                    data = { parseError: e.message };
-                }
-                if (data.public === true) {
-                    return fetch('/gateway/health/details', {
-                        credentials: 'same-origin',
-                        cache: 'no-store'
-                    }).then(detailsResponse => {
-                        if (detailsResponse.status === 401 || detailsResponse.status === 403) return data;
-                        return detailsResponse.json().catch(() => data);
-                    }).catch(() => data);
-                }
-                return data;
-            })
-            .then(data => render(data))
-            .catch(err => {
-                console.error(err);
-                setStatus('Status Unknown', 'unknown');
-                if (serviceGrid) serviceGrid.innerHTML = '<div class="health-row">Cannot load gateway health</div>';
+    async function loadHealth() {
+        try {
+            lastHealthData = await loadGatewayHealth(() => {
+                checkingRpc = true;
+                renderStatusNotice(null);
+                setStatus('Checking blockchain connection…', 'checking');
+                if (topGrid) topGrid.innerHTML = '';
+                if (serviceGrid) serviceGrid.innerHTML = '';
+                if (infraSection) infraSection.innerHTML = '';
             });
-    }
-
-    function setChecking() {
-        setStatus('Checking Status...', 'checking');
-        if (topGrid) topGrid.innerHTML = '';
-        if (serviceGrid) serviceGrid.innerHTML = '';
-        if (infraSection) infraSection.innerHTML = '';
+        } catch (_error) {
+            lastHealthData = {};
+        }
+        checkingRpc = false;
+        render(lastHealthData);
     }
 
     function setStatus(text, cls) {
@@ -52,8 +50,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function render(data) {
-        if (data.parseError || !data.status) {
+        if (!data.status) {
+            renderStatusNotice(null);
             setStatus('Status Unknown', 'unknown');
+            if (topGrid) topGrid.innerHTML = '';
             if (serviceGrid) serviceGrid.innerHTML = '<div class="health-row">Cannot interpret gateway health response.</div>';
             if (infraSection) infraSection.innerHTML = '';
             return;
@@ -61,7 +61,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const statusVal = (data.status || '').toString().toUpperCase();
         const configurationUnknown = data.public === true;
-        if (statusVal === 'UP') {
+        statusNotices.clearIfResolved(data);
+        const { notices } = statusNotices.assess(data);
+        const notice = statusNotices.visibleNotice(notices);
+        const noticeState = notices.length ? { visible: Boolean(notice) } : null;
+        renderStatusNotice(notice);
+
+        if (noticeState) {
+            setStatus(
+                notice ? 'Gateway Available · Notice' : 'Gateway Available',
+                notice ? 'notice' : 'online'
+            );
+        } else if (statusVal === 'UP') {
             setStatus(configurationUnknown ? 'Gateway Online · Configuration Unknown' : 'Gateway Online', configurationUnknown ? 'unknown' : 'online');
         } else if (statusVal === 'PARTIAL') {
             setStatus(configurationUnknown ? 'Gateway Partially Available · Configuration Unknown' : 'Gateway Partially Available', 'partial');
@@ -85,17 +96,29 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         const liteMode = data.lite === true || (data.mode || '').toLowerCase() === 'lite';
-        renderTop(data, liteMode);
-        renderServices(data.services || {}, liteMode);
+        renderTop(data, liteMode, noticeState);
+        renderServices(data.services || {}, liteMode, noticeState);
         renderInfra(data.infra || {});
     }
 
-    function renderTop(data, liteMode) {
+    function renderStatusNotice(notice) {
+        activeNotice = notice;
+        if (!statusNotice) return;
+        if (!notice) {
+            statusNotice.hidden = true;
+            return;
+        }
+        statusNotice.querySelector('.status-notice-title').textContent = notice.title;
+        statusNotice.querySelector('.status-notice-message').textContent = notice.message;
+        statusNotice.hidden = false;
+    }
+
+    function renderTop(data, liteMode, noticeState) {
         if (!topGrid) return;
         topGrid.innerHTML = '';
         const blockchainItem = liteMode
             ? { label: 'Lite auth trust', ok: data.services?.lite_auth?.ok, na: false }
-            : { label: 'Blockchain services', ok: data.services?.blockchain?.ok, na: false };
+            : { label: 'Blockchain services', tag: blockchainHealthTag(data.services?.blockchain, noticeState) };
         const items = [
             blockchainItem,
             { label: 'Labs access', ok: data.services?.guacamole?.ok && data.services?.guacamole_api?.ok && data.services?.guacd?.ok && data.services?.guacamole_schema?.ok && data.services?.mysql?.ok },
@@ -111,13 +134,24 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         items.forEach(item => {
             const div = document.createElement('div');
+            const tag = item.tag || { cls: item.ok ? 'ok' : 'bad', text: item.ok ? 'OK' : 'Issue' };
             div.className = 'health-row';
-            div.innerHTML = `<span>${item.label}</span><span class="tag ${item.ok ? 'ok' : 'bad'}">${item.ok ? 'OK' : 'Issue'}</span>`;
+            div.innerHTML = `<span>${item.label}</span><span class="tag ${tag.cls}">${tag.text}</span>`;
             topGrid.appendChild(div);
         });
     }
 
-    function renderServices(services, liteMode) {
+    function blockchainHealthTag(blockchain, noticeState) {
+        if (noticeState) {
+            return noticeState.visible ? { cls: 'info', text: 'Notice' } : { cls: 'ok', text: 'Available' };
+        }
+        const details = blockchain?.details;
+        if (details?.rpc_up === false) return { cls: 'warn', text: 'RPC unavailable' };
+        if (details?.contract_events_reorg_pending > 0) return { cls: 'warn', text: 'Reorg recovery pending' };
+        return summaryTag(blockchain?.ok === true, details?.status || blockchain?.status);
+    }
+
+    function renderServices(services, liteMode, noticeState) {
         if (!serviceGrid) return;
         serviceGrid.innerHTML = '';
 
@@ -185,9 +219,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const blockchainVal = services.blockchain || {};
             const blockchainCard = document.createElement('div');
             blockchainCard.className = 'health-card service-column';
-            const blockchainOk = blockchainVal.ok === true;
-            const blockchainStatus = blockchainVal.details?.status || blockchainVal.status;
-            const blockchainTag = summaryTag(blockchainOk, blockchainStatus);
+            const blockchainTag = blockchainHealthTag(blockchainVal, noticeState);
             blockchainCard.innerHTML = `
                 <div class="health-row">
                     <strong>Blockchain services</strong>

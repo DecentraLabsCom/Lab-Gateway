@@ -202,10 +202,29 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // Status detail modal - creates and appends modal to DOM
-    createStatusModal();
+    const statusModal = createStatusModal();
+    const statusNoticeBanner = document.getElementById('gatewayStatusNotice');
+    const statusIndicator = document.querySelector('.status-indicator');
+    const statusText = statusIndicator?.querySelector('.status-text');
+    const statusNotices = window.GatewayStatusNotices;
+    const loadGatewayHealth = statusNotices.createHealthLoader();
     let lastStatusDetails = { ok: [], missing: [], status: '' };
+    let lastHealthData;
+    let checkingRpc = false;
 
-    function renderDetailedStatus(data, statusIndicator, statusText) {
+    const acknowledgeStatusNotice = () => {
+        const notice = lastStatusDetails.notice;
+        if (!notice) return;
+        statusNotices.acknowledge(notice);
+        statusModal.closeStatusModal();
+        renderDetailedStatus(lastHealthData);
+        statusIndicator?.focus();
+    };
+
+    statusModal.querySelector('.notice-acknowledge').addEventListener('click', acknowledgeStatusNotice);
+    document.getElementById('gatewayStatusNoticeAcknowledge')?.addEventListener('click', acknowledgeStatusNotice);
+
+    function renderDetailedStatus(data) {
         const services = data.services || {};
         const blockchain = services.blockchain || {};
         const guacamole = services.guacamole || {};
@@ -216,6 +235,10 @@ document.addEventListener('DOMContentLoaded', function() {
         const mode = (data.mode || gatewayMode || 'full').toString().toLowerCase();
         const liteMode = data.lite === true || mode === 'lite';
         const statusValue = (data.status || '').toString().toUpperCase();
+        statusNotices.clearIfResolved(data);
+        const { notices } = statusNotices.assess(data);
+        const notice = statusNotices.visibleNotice(notices);
+        renderMainStatusNotice(notice);
 
         const okItems = [];
         const missingItems = [];
@@ -236,18 +259,22 @@ document.addEventListener('DOMContentLoaded', function() {
             } else {
                 missingItems.push({ text: 'Lite issuer/public key trust failed', href: '/gateway-health/' });
             }
+        } else if (notices.length && !blockchain.ok) {
+            okItems.push('Blockchain services reachable');
         } else if (blockchain.ok === true) {
             okItems.push('Blockchain services operative');
         } else {
             const blockchainStatus = (blockchain.details?.status || blockchain.status || '').toString().toUpperCase();
             const blockchainReachable = blockchain.reachable === true
                 || (typeof blockchain.status === 'number' && blockchain.status < 500);
-            missingItems.push({
-                text: blockchainReachable || blockchainStatus === 'DEGRADED' || blockchainStatus === 'PARTIAL'
-                    ? 'Blockchain services degraded'
-                    : 'Blockchain services inoperative',
-                href: '/gateway-health/'
-            });
+            let reason = blockchainReachable || ['DEGRADED', 'PARTIAL'].includes(blockchainStatus)
+                ? 'Blockchain services degraded'
+                : 'Blockchain services inoperative';
+            if (blockchain.details?.rpc_up === false) reason = 'Blockchain RPC unavailable';
+            if (blockchain.details?.contract_events_reorg_pending > 0) {
+                missingItems.push({ text: 'Blockchain reorganization recovery pending', href: '/gateway-health/' });
+            }
+            missingItems.push({ text: reason, href: '/gateway-health/' });
         }
 
         if (labsOk) {
@@ -285,7 +312,10 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         }
 
-        if (statusValue === 'UP') {
+        if (notices.length && missingItems.length === 0) {
+            statusIndicator.className = notice ? 'status-indicator notice' : 'status-indicator online';
+            statusText.textContent = notice ? 'Gateway Available · Notice' : 'Gateway Available';
+        } else if (statusValue === 'UP') {
             statusIndicator.className = 'status-indicator online';
             statusText.textContent = 'Gateway Online';
         } else if (statusValue === 'PARTIAL') {
@@ -299,96 +329,82 @@ document.addEventListener('DOMContentLoaded', function() {
         lastStatusDetails = {
             status: statusText.textContent,
             ok: okItems,
-            missing: missingItems
+            missing: missingItems,
+            notice
         };
+        if (statusModal.classList.contains('show')) openStatusModal(lastStatusDetails);
     }
 
-    // System status monitoring - checks Guacamole and blockchain-services (incl. keys)
-    function updateSystemStatus() {
-        const statusIndicator = document.querySelector('.status-indicator');
-        if (!statusIndicator) return;
-        const statusText = statusIndicator.querySelector('.status-text');
+    function renderMainStatusNotice(notice) {
+        if (!statusNoticeBanner) return;
+        statusNoticeBanner.hidden = !notice;
+        if (!notice) return;
+        statusNoticeBanner.querySelector('.status-notice-title').textContent = notice.title;
+        statusNoticeBanner.querySelector('.status-notice-message').textContent = notice.message;
+    }
+
+    function renderSystemStatus(data) {
         if (!statusText) return;
+        if (data?.status && !data.public) {
+            renderDetailedStatus(data);
+            return;
+        }
 
-        statusIndicator.className = 'status-indicator checking';
-        statusText.textContent = 'Checking Status...';
+        renderMainStatusNotice(null);
+        statusIndicator.setAttribute('title', 'Click for status details');
+        const status = data?.status;
+        if (status === 'UP') {
+            statusIndicator.className = 'status-indicator unknown';
+            statusText.textContent = 'Gateway Online · Config. Unknown';
+        } else if (status === 'PARTIAL') {
+            statusIndicator.className = 'status-indicator partial';
+            statusText.textContent = 'Gateway Partially Available · Config. Unknown';
+        } else if (status === 'DOWN') {
+            statusIndicator.className = 'status-indicator offline';
+            statusText.textContent = 'Gateway Unavailable';
+        } else {
+            statusIndicator.className = 'status-indicator unknown';
+            statusText.textContent = 'Status Unknown';
+        }
+        lastStatusDetails = {
+            status: statusText.textContent,
+            ok: status === 'UP' ? ['Public readiness operative'] : [],
+            missing: status ? [{
+                text: 'Configuration status requires operator authentication',
+                href: '/gateway-health/',
+                authPath: '/lab-manager/'
+            }] : ['Unable to retrieve current status']
+        };
+        if (statusModal.classList.contains('show')) openStatusModal(lastStatusDetails);
+    }
 
-        fetch('/gateway/health')
-            .then(async response => {
-                const body = await response.text();
-                let data = {};
-                try {
-                    data = body ? JSON.parse(body) : {};
-                } catch (e) {
-                    data = { parseError: e.message };
-                }
-
-                if (data.parseError || !data.status) {
-                    statusIndicator.className = 'status-indicator unknown';
-                    statusText.textContent = 'Status Unknown';
-                    statusIndicator.setAttribute('title', 'Click for status details');
-                    lastStatusDetails = {
-                        status: 'Status Unknown',
-                        ok: [],
-                        missing: ['Unable to interpret current status']
-                    };
-                    return;
-                }
-
-                // The public endpoint is intentionally aggregate-only. Do not
-                // mark every hidden service as failed when details are redacted.
-                if (data.public === true) {
-                    const publicStatus = (data.status || '').toString().toUpperCase();
-                    if (publicStatus === 'UP') {
-                        statusIndicator.className = 'status-indicator unknown';
-                        statusText.textContent = 'Gateway Online · Config. Unknown';
-                    } else if (publicStatus === 'PARTIAL') {
-                        statusIndicator.className = 'status-indicator partial';
-                        statusText.textContent = 'Gateway Partially Available · Config. Unknown';
-                    } else {
-                        statusIndicator.className = 'status-indicator offline';
-                        statusText.textContent = 'Gateway Unavailable';
-                    }
-                    statusIndicator.setAttribute('title', 'Click for status details');
-                    lastStatusDetails = {
-                        status: statusText.textContent,
-                        ok: publicStatus === 'UP' ? ['Public readiness operative'] : [],
-                        missing: [{
-                            text: 'Configuration status requires operator authentication',
-                            href: '/gateway-health/',
-                            authPath: '/lab-manager/'
-                        }]
-                    };
-                    fetch('/gateway/health/details', {
-                        credentials: 'same-origin',
-                        cache: 'no-store',
-                        skipAuthPrompt: true
-                    }).then(detailsResponse => {
-                        if (detailsResponse.status === 401 || detailsResponse.status === 403) return null;
-                        return detailsResponse.json().catch(() => null);
-                    }).then(details => {
-                        if (details && details.public !== true) {
-                            renderDetailedStatus(details, statusIndicator, statusText);
-                        }
-                    }).catch(() => {});
-                    return;
-                }
-
-                renderDetailedStatus(data, statusIndicator, statusText);
-            })
-            .catch(() => {
-                statusIndicator.className = 'status-indicator unknown';
-                statusText.textContent = 'Status Unknown';
+    async function updateSystemStatus() {
+        if (!statusText) return;
+        try {
+            lastHealthData = await loadGatewayHealth(() => {
+                checkingRpc = true;
+                renderMainStatusNotice(null);
+                statusModal.closeStatusModal();
+                statusIndicator.className = 'status-indicator checking';
+                statusText.textContent = 'Checking blockchain connection…';
                 lastStatusDetails = {
-                    status: 'Status Unknown',
-                    ok: [],
-                    missing: ['Unable to retrieve current status']
+                    status: statusText.textContent,
+                    ok: ['Other readiness checks passed'],
+                    missing: []
                 };
             });
+        } catch (_error) {
+            lastHealthData = null;
+        }
+        checkingRpc = false;
+        renderSystemStatus(lastHealthData);
     }
-// Check status every 30 seconds
+
     updateSystemStatus();
     setInterval(updateSystemStatus, 30000);
+    window.addEventListener('storage', event => {
+        if (!checkingRpc && statusNotices.isStorageKey(event.key)) renderSystemStatus(lastHealthData);
+    });
 
     // Glow effect on logos
     const logos = document.querySelectorAll('.logo');
@@ -405,7 +421,6 @@ document.addEventListener('DOMContentLoaded', function() {
     // Add class to indicate JavaScript is loaded
     document.body.classList.add('js-loaded');
 
-    const statusIndicator = document.querySelector('.status-indicator');
     if (statusIndicator) {
         statusIndicator.addEventListener('click', () => {
             openStatusModal(lastStatusDetails);
@@ -435,11 +450,18 @@ function createStatusModal() {
     modal.className = 'status-modal';
     modal.innerHTML = `
         <div class="backdrop"></div>
-        <div class="content">
+        <div class="content" role="dialog" aria-modal="true" aria-labelledby="statusModalTitle" tabindex="-1">
             <div class="header">
-                <h3>System status details</h3>
-                <button class="close-btn" type="button">&times;</button>
+                <h3 id="statusModalTitle">System status details</h3>
+                <button class="close-btn" type="button" aria-label="Close status details">&times;</button>
             </div>
+            <section class="status-notice" role="status" aria-live="polite" hidden>
+                <div class="status-notice-copy">
+                    <strong class="status-notice-title"></strong>
+                    <p class="status-notice-message"></p>
+                </div>
+                <button class="notice-acknowledge" type="button">Understood</button>
+            </section>
             <div class="columns">
                 <div class="col ok">
                     <h4>Working</h4>
@@ -457,7 +479,19 @@ function createStatusModal() {
     `;
     document.body.appendChild(modal);
 
-    const close = () => modal.classList.remove('show');
+    let returnFocus = null;
+    const close = () => {
+        modal.classList.remove('show');
+        if (returnFocus && typeof returnFocus.focus === 'function') returnFocus.focus();
+        returnFocus = null;
+    };
+    modal.closeStatusModal = close;
+    modal.setReturnFocus = element => {
+        returnFocus = element instanceof HTMLElement ? element : null;
+    };
+    modal.addEventListener('keydown', event => {
+        if (event.key === 'Escape') close();
+    });
     modal.querySelector('.backdrop').addEventListener('click', close);
     modal.querySelector('.close-btn').addEventListener('click', close);
     return modal;
@@ -468,11 +502,20 @@ function openStatusModal(details) {
     if (!modal) return;
     const okList = modal.querySelector('.ok-list');
     const badList = modal.querySelector('.bad-list');
+    const noticePanel = modal.querySelector('.status-notice');
+    const notice = details.notice || null;
     okList.innerHTML = '';
     badList.innerHTML = '';
 
+    noticePanel.hidden = !notice;
+    if (notice) {
+        noticePanel.querySelector('.status-notice-title').textContent = notice.title;
+        noticePanel.querySelector('.status-notice-message').textContent = notice.message;
+    }
+
     const okItems = Array.isArray(details.ok) && details.ok.length ? details.ok : ['No additional checks passed'];
-    const badItems = Array.isArray(details.missing) && details.missing.length ? details.missing : ['No outstanding issues'];
+    const badItems = Array.isArray(details.missing) ? details.missing : [];
+    modal.querySelector('.col.bad').hidden = badItems.length === 0;
 
     const appendStatusItem = (list, item) => {
         const li = document.createElement('li');
@@ -515,5 +558,16 @@ function openStatusModal(details) {
     okItems.forEach(item => appendStatusItem(okList, item));
     badItems.forEach(item => appendStatusItem(badList, item));
 
+    if (modal.classList.contains('show')) {
+        if (noticePanel.hidden && noticePanel.contains(document.activeElement)) {
+            modal.querySelector('.close-btn').focus();
+        }
+        return;
+    }
+    modal.setReturnFocus(document.activeElement);
     modal.classList.add('show');
+    const focusTarget = notice
+        ? modal.querySelector('.notice-acknowledge')
+        : modal.querySelector('.close-btn');
+    focusTarget?.focus();
 }

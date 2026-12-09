@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Gateway Health - DecentraLabs</title>
-    <link rel="stylesheet" href="../assets/css/styles.css">
+    <link rel="stylesheet" href="../assets/css/styles.css?v=session-recording-notice-v1">
     <link rel="stylesheet" href="../assets/css/gateway-health.css">
 </head>
 <body>
@@ -14,18 +14,25 @@
         <div class="health-header">
             <div>
                 <h1>Gateway Health</h1>
-                <p>Aggregated status: blockchain-services + Guacamole + gateway checks.</p>
+                <p>Gateway readiness with operator-only service details and explanatory notices.</p>
             </div>
             <a class="ghost-btn" href="/"><i class="fas fa-arrow-left"></i> Back to Gateway</a>
         </div>
 
         <div class="health-card" id="summaryCard">
             <div class="panel-header">
-                <h2>Overall</h2>
+                <h2 id="healthSummaryTitle" tabindex="-1">Overall</h2>
                 <div class="status-indicator checking">
                     <span class="status-dot"></span>
                     <span class="status-text">Checking Status...</span>
                 </div>
+            </div>
+            <div class="status-notice" id="statusNotice" role="status" aria-live="polite" hidden>
+                <div class="status-notice-copy">
+                    <strong class="status-notice-title"></strong>
+                    <p class="status-notice-message"></p>
+                </div>
+                <button class="notice-acknowledge" id="statusNoticeAcknowledge" type="button">Understood</button>
             </div>
             <div class="health-grid" id="topGrid"></div>
         </div>
@@ -45,6 +52,7 @@
         </div>
     </div>
 
-    <script src="../assets/js/gateway-health.js?v=registration-role-status"></script>
+    <script src="../assets/js/gateway-status-notices.js?v=reorg-rpc-health-v1"></script>
+    <script src="../assets/js/gateway-health.js?v=reorg-rpc-health-v1"></script>
 </body>
 </html>

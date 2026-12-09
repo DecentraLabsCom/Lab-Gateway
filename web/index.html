@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>DecentraLabs Gateway</title>
-    <link rel="stylesheet" href="assets/css/styles.css">
+    <link rel="stylesheet" href="assets/css/styles.css?v=session-recording-notice-v1">
     <link rel="stylesheet" href="assets/css/auth-token-modal.css?v=auth-token-modal-svg-v2">
 </head>
 <body>
@@ -40,10 +40,17 @@
                 <div class="access-panel">
                     <div class="panel-header">
                         <h2>System Configuration & Access</h2>
-                        <div class="status-indicator checking">
+                        <div class="status-indicator checking" role="button" tabindex="0" aria-label="Gateway status details">
                             <span class="status-dot"></span>
                             <span class="status-text">Checking Status...</span>
                         </div>
+                    </div>
+                    <div class="status-notice" id="gatewayStatusNotice" role="status" aria-live="polite" hidden>
+                        <div class="status-notice-copy">
+                            <strong class="status-notice-title"></strong>
+                            <p class="status-notice-message"></p>
+                        </div>
+                        <button class="notice-acknowledge" id="gatewayStatusNoticeAcknowledge" type="button">Understood</button>
                     </div>
                     
                     <div class="access-options">
@@ -103,6 +110,7 @@
 
     <script src="assets/js/auth-token-handler.js?v=auth-token-modal-svg-v2"></script>
     <script src="assets/js/fmu-access.js"></script>
-    <script src="assets/js/app.js?v=protected-entry-auth"></script>
+    <script src="assets/js/gateway-status-notices.js?v=reorg-rpc-health-v1"></script>
+    <script src="assets/js/app.js?v=reorg-rpc-health-v1"></script>
 </body>
 </html>

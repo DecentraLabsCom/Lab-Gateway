@@ -6,6 +6,7 @@ import vm from 'node:vm';
 const repoRoot = new URL('../../', import.meta.url);
 const scriptPath = new URL('web/assets/js/gateway-health.js', repoRoot);
 const script = fs.readFileSync(scriptPath, 'utf8');
+const noticesScript = fs.readFileSync(new URL('web/assets/js/gateway-status-notices.js', repoRoot), 'utf8');
 
 function createElement() {
   return {
@@ -25,14 +26,21 @@ function collectElements(element) {
   return [element, ...element.children.flatMap(collectElements)];
 }
 
-async function renderHealth(details) {
+async function renderHealth(details, retryDetails = details) {
   const statusIndicator = createElement();
   const statusText = createElement();
   statusIndicator.querySelector = () => statusText;
+  const noticeBanner = createElement();
+  const noticeTitle = createElement();
+  const noticeMessage = createElement();
+  noticeBanner.querySelector = selector => selector === '.status-notice-title' ? noticeTitle : noticeMessage;
+  let acknowledge;
   const elements = new Map([
     ['topGrid', createElement()],
     ['serviceGrid', createElement()],
     ['infraSection', createElement()],
+    ['statusNotice', noticeBanner],
+    ['statusNoticeAcknowledge', { addEventListener: (_event, handler) => { acknowledge = handler; } }],
   ]);
 
   const document = {
@@ -50,21 +58,42 @@ async function renderHealth(details) {
     };
   };
 
-  vm.runInNewContext(script, {
-    document,
+  let detailReads = 0;
+  const storage = new Map();
+  const window = {
+    addEventListener() {},
+    setInterval() {},
+    setTimeout: (callback) => setTimeout(callback, 0),
+    clearTimeout,
+    localStorage: {
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: key => storage.delete(key),
+    },
     fetch: async (url) => {
       if (url === '/gateway/health') return fetch(url);
       assert.equal(url, '/gateway/health/details');
-      return { json: async () => details };
+      detailReads += 1;
+      return { json: async () => detailReads === 1 ? details : retryDetails };
     },
+  };
+  const context = vm.createContext({
+    document,
+    window,
+    AbortController,
     console: { error: () => {} },
   });
+  vm.runInContext(noticesScript, context);
+  vm.runInContext(script, context);
 
   await Promise.resolve();
   await Promise.resolve();
   await Promise.resolve();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  return { statusText, serviceGrid: elements.get('serviceGrid') };
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  return {
+    statusText, serviceGrid: elements.get('serviceGrid'), notices: window.GatewayStatusNotices,
+    detailReads, noticeBanner, noticeTitle, acknowledge,
+  };
 }
 
 function baseDetails(blockchainDetails) {
@@ -97,6 +126,58 @@ test('renders provider institutions as consumers and removes the redundant insti
   assert.equal(rendered.some((element) => element.textContent === 'Consumer registered'), true);
   assert.equal(rendered.some((element) => element.textContent === 'Provider registered'), true);
   assert.equal(rendered.filter((element) => element.textContent === 'OK').length >= 2, true);
+});
+
+function healthWithQueues(overrides = {}) {
+  const health = baseDetails({
+    status: 'UP', operating_mode: 'provider-consumer', provider_registered: true, consumer_registered: true,
+    rpc_up: true, private_key_present: true, marketplace_key_cached: true, database_up: true,
+    wallet_configured: true, treasury_configured: true, reservation_capacity_lock: { get_lock_available: true },
+    nonce_backlog: 0, access_deliveries_stuck: 0, session_started_unknown: 0, session_started_failed: 0,
+    institutional_transactions_stuck: 0, contract_events_dead_letter: 0, contract_events_orphaned: 0,
+    contract_events_reorg_pending: 0, reservation_confirmations_pending: 18, queue_health_errors: {},
+    ...overrides,
+  });
+  const blockchain = health.services.blockchain;
+  blockchain.reachable = true;
+  if (blockchain.details.status === 'DEGRADED') {
+    blockchain.ok = false;
+    health.status = 'PARTIAL';
+  }
+  return health;
+}
+
+test('suppresses an isolated RPC alarm if the retry succeeds and shows it if it persists', async () => {
+  const down = healthWithQueues({ status: 'DEGRADED', rpc_up: false });
+  const recovered = await renderHealth(down, healthWithQueues());
+  assert.equal(recovered.detailReads, 2);
+  assert.equal(recovered.statusText.textContent, 'Gateway Online');
+  const persistent = await renderHealth(down);
+  assert.equal(persistent.detailReads, 2);
+  assert.equal(persistent.statusText.textContent, 'Gateway Partially Available');
+  assert.ok(collectElements(persistent.serviceGrid).some(element => element.innerHTML.includes('RPC unavailable')));
+  const multipleFailures = await renderHealth(healthWithQueues({ status: 'DEGRADED', rpc_up: false, nonce_backlog: 1 }));
+  assert.equal(multipleFailures.detailReads, 1);
+});
+
+test('recognizes recovered reorgs separately from session failures and never dismisses pending recovery', async () => {
+  const data = healthWithQueues({ status: 'DEGRADED', contract_events_orphaned: 1, session_started_failed: 1 });
+  const { statusText, noticeBanner, noticeTitle, acknowledge } = await renderHealth(data);
+  assert.equal(statusText.textContent, 'Gateway Available · Notice');
+  assert.equal(noticeTitle.textContent, 'Session recording notice');
+  acknowledge();
+  assert.equal(noticeTitle.textContent, 'Blockchain reorganization recovered');
+  acknowledge();
+  assert.equal(noticeBanner.hidden, true);
+  assert.equal(statusText.textContent, 'Gateway Available');
+  const pending = await renderHealth(healthWithQueues({
+    status: 'DEGRADED', contract_events_orphaned: 1, contract_events_reorg_pending: 1,
+  }));
+  assert.equal(pending.statusText.textContent, 'Gateway Partially Available');
+  assert.equal(pending.noticeBanner.hidden, true);
+  const recovered = await renderHealth(healthWithQueues({ contract_events_orphaned: 1 }));
+  assert.equal(recovered.statusText.textContent, 'Gateway Available · Notice');
+  assert.equal(recovered.noticeBanner.hidden, false);
 });
 
 test('renders provider as not applicable in consumer-only mode', async () => {

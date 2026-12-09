@@ -71,6 +71,22 @@ The browser view at `/gateway-health/` presents the same aggregate result and,
 after Lab Manager authentication, the service and infrastructure diagnostics.
 It is an operator aid, not a replacement for the public health contract.
 
+The Full Gateway home and health pages show **Gateway Available · Notice** for
+unpublished session-start records or recovered blockchain reorganizations when
+access and other required services are healthy. **Understood** dismisses the
+displayed notice for the current browser and Gateway origin. Each notice has its
+own acknowledgement, and a changed count brings back the corresponding notice.
+
+The backend retains orphaned events in its journal. The
+`contract_events_reorg_pending` count identifies events whose affected blocks
+still need to be replayed and keeps readiness degraded while recovery is
+pending. The details endpoint requires Lab Manager authentication.
+
+If an isolated blockchain RPC failure is detected in the operator views, they
+show **Checking blockchain connection…** and retry after five seconds. A failure
+that persists shows the RPC issue and the partially available state. The
+machine-readable health endpoints report the failure as soon as it is detected.
+
 Power-controller reachability is intentionally not folded into the aggregate
 `/ops/health` result. A PDU can be offline or temporarily unreachable while the
 Ops Worker and the rest of the access plane remain healthy. Inspect configured

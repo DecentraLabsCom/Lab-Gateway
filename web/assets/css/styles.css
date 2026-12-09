@@ -273,6 +273,12 @@ body {
     border: 1px solid #ffa500;
 }
 
+.status-indicator.notice {
+    background: var(--primary-bg-26);
+    color: var(--primary-color);
+    border: 1px solid var(--primary-color);
+}
+
 .status-indicator:hover {
     transform: translateY(-2px);
     box-shadow: var(--shadow-primary-hover);
@@ -311,6 +317,11 @@ body {
 .status-indicator.partial .status-dot {
     background: #ffa500;
     animation: pulse-dot-partial 2s infinite;
+}
+
+.status-indicator.notice .status-dot {
+    background: var(--primary-color);
+    animation: none;
 }
 
 .status-indicator.checking .status-dot {
@@ -381,6 +392,8 @@ body {
     padding: 20px;
     width: min(520px, 90vw);
     z-index: 1;
+    max-height: 90vh;
+    overflow-y: auto;
 }
 
 .status-modal .header {
@@ -403,6 +416,55 @@ body {
     border-radius: 6px;
     padding: 6px 10px;
     cursor: pointer;
+}
+
+.status-notice {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 16px;
+    margin-bottom: 16px;
+    border: 1px solid var(--primary-bg-66);
+    border-radius: 10px;
+    background: var(--primary-bg-26);
+    color: var(--text-primary);
+}
+
+.status-notice[hidden] {
+    display: none !important;
+}
+
+.status-notice-copy {
+    min-width: 0;
+}
+
+.status-notice-title {
+    color: var(--primary-color);
+}
+
+.status-notice-message {
+    margin: 4px 0 0;
+    line-height: 1.5;
+}
+
+.notice-acknowledge {
+    flex: 0 0 auto;
+    padding: 8px 14px;
+    border: 1px solid var(--primary-color);
+    border-radius: 20px;
+    background: transparent;
+    color: var(--primary-color);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.notice-acknowledge:hover,
+.notice-acknowledge:focus-visible {
+    background: var(--primary-bg-66);
+    color: var(--text-primary);
+    outline: none;
 }
 
 .status-modal .columns {
@@ -450,6 +512,16 @@ body {
     margin-top: 16px;
     display: flex;
     justify-content: center;
+}
+
+@media (max-width: 640px) {
+    .status-notice {
+        flex-direction: column;
+    }
+
+    .notice-acknowledge {
+        align-self: flex-end;
+    }
 }
 
 .status-modal .primary-btn {
