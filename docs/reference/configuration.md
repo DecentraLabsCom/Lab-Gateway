@@ -200,9 +200,9 @@ release command. This early cleanup releases the current session lifecycle but
 leaves the reservation active; a later reconnect can start a new session cycle.
 Only the scheduled end marks the reservation completed. A reconnect resets the
 fallback deadline. If any safety state is unknown or active, disconnect cleanup
-waits for the scheduled end, which remains the final fallback. Windows RDP and
-Linux XRDP retain a 240-second disconnected-session limit, leaving time for the
-Gateway retry at 180 seconds before the operating-system fallback. FMU-only
+waits for the scheduled end, which remains the final fallback. Windows RDP
+retains a 240-second disconnected-session limit, leaving time for the Gateway
+retry at 180 seconds. On Linux, any host-wide XRDP timeout is a host setting. FMU-only
 lifecycles do not need a Station close result. A reconnect after the grace
 expires that remains connected before Ops Worker claims `ENDING` starts a new
 `pre_start`, `start`, `prepare-session`, and `post_start` cycle. If a reconnect races an

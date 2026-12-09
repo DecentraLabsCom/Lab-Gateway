@@ -62,7 +62,7 @@ Release effects depend on the Station profile; the variants differ in authorizat
 
 | Sessions present during Release | Result for both Windows and Linux variants |
 | --- | --- |
-| Physical local console, any account | Dedicated logs off active local accounts other than LABUSER and preserves local LABUSER; Hybrid preserves local console sessions. Shared FMU Executor cleanup may still interrupt local FMU work. |
+| Physical local console, any account | Windows Dedicated logs off active local accounts other than LABUSER. Windows Hybrid and both Linux profiles preserve local desktops. Shared FMU Executor cleanup may still interrupt local FMU work. |
 | Remote LABUSER session, active lease | Only the matching lease-bound Release may close it. Administrative Release is rejected. |
 | Remote LABUSER session, no active lease | Administrative Release is also rejected because the Station cannot prove that the session is unreserved. The user must disconnect or an operator must end the OS session explicitly; FMU cleanup is not run by administrative Release. |
 | Remote session under another account | It is not logged off. Shared FMU Executor cleanup may still interrupt FMU work performed by that session. |
@@ -70,14 +70,14 @@ Release effects depend on the Station profile; the variants differ in authorizat
 
 Windows accepts an explicit `--user=<account>` command parameter and can close another account's RDP session if the operator requests it; normal routes use LABUSER. Linux does not accept that parameter for Release and always targets `labuser`.
 
-Release does not reboot the computer by default. If `--reboot` is explicitly requested, the internal check waits for local sessions and the managed remote LABUSER session to end; it does not check all other remote accounts in the same way. Gateway's `power shutdown/hibernate` policy is stricter: it requires local mode off, a complete inventory, and no active user sessions, local or remote.
+Release reboots the computer only on explicit request. With `--reboot`, Windows checks local sessions and the managed remote LABUSER session. Linux waits for local sessions and remote X11 or Wayland sessions to end. Gateway's `power shutdown/hibernate` policy requires local mode off, a complete inventory, and no active user sessions.
 
 ## Effective priority by active session
 
 | Existing use | Administrative Prepare | Reservation/lease Prepare | Administrative or lease Release |
 | --- | --- | --- | --- |
 | LABUSER at the local console | Dedicated warns then hands off after grace; Hybrid follows local-mode and confirmation rules. | Same policy for both Prepare routes. | Preserves the local session; shared FMU cleanup may affect it. |
-| Another account at the local console | Same profile-specific behavior as above. | Same behavior. | Dedicated logs off the session; Hybrid preserves it. Shared FMU Executor cleanup may still affect its work. |
+| Another account at the local console | Same profile-specific behavior as above. | Same behavior. | Windows Dedicated logs off the session. Windows Hybrid and both Linux profiles preserve it. Shared FMU Executor cleanup may still affect its work. |
 | Remote LABUSER with an active lease | Rejected because a lease is active. | A second Prepare is rejected because the lease already exists. | Administrative Release is rejected. A matching lease Release can close the session and finish the lease. |
 | Residual remote LABUSER, no active lease | Prepare is rejected if Gateway cannot prove the session is unreserved; with authoritative proof, it follows the profile-specific handoff. Administrative Release stays blocked. | Same behavior. | Contextual Release requires a matching lease; administrative Release cannot close an unleased remote LABUSER session. |
 | Remote session under another account, no active lease | Not included in Prepare's handoff; it remains connected and Prepare may continue. | Same behavior. | It is not logged off; shared FMU Executor cleanup may still affect its work. |
@@ -109,9 +109,9 @@ The current behavior is:
 | Competing reservation actions while a lease is active | Other Prepare, administrative Release, mismatched Release, and Enable Local must not interrupt the reserved remote LABUSER session. Matching Release may end it. | Enforced across Gateway preflight and Station lease identity/generation checks. | **Yes for active-lease command paths.** |
 | Remote LABUSER session associated with another active reservation, uncertain reservation state, or an incoming reservation with prior access evidence | Protect it from new Prepare and administrative Release. | Gateway checks the mapped-lab reservation projection and access evidence; the Station lease alone is not used as proof. | **Yes.** |
 | Residual remote LABUSER session with no conflicting reservation or access evidence | For Prepare, apply the same profile-specific handoff as for a local LABUSER session. Administrative Release remains separate. | Gateway authorizes the exact session IDs; both Station agents perform and recheck the profile-specific handoff. | **Yes.** |
-| Local non-LABUSER session during Release | Dedicated logs off active local console sessions before FMU cleanup. Hybrid preserves local sessions; automatic Hybrid release waits until they end. | Windows and Linux Dedicated Releases log off these sessions for matching reservation and administrative Release. Local LABUSER sessions remain protected. | **Yes.** |
+| Local non-LABUSER session during Release | Windows Dedicated closes active local console sessions before FMU cleanup. Linux Release scopes desktop cleanup to the managed Tiny Desk session. Hybrid preserves local sessions and automatic Hybrid Release waits until they end. | Windows Dedicated logs off these sessions for matching reservation and administrative Release. Both Linux profiles preserve them. | **Yes.** |
 
-Dedicated local handoff and Release cleanup are enforced on both platforms. A local non-LABUSER session does not make a Dedicated station Busy; local LABUSER and remote sessions retain their existing occupancy behavior. The conditional rule for an unleased remote LABUSER session uses the Gateway reservation projection and a Gateway-managed snapshot of the session IDs; the local lease journal alone cannot establish that no reservation is active. Remote sessions under other accounts remain outside this change and are not included in the LABUSER handoff.
+Dedicated Prepare enforces local handoff on both platforms. A local non-LABUSER session does not make a Dedicated station Busy; local LABUSER and remote sessions retain their existing occupancy behavior. The conditional rule for an unleased remote LABUSER session uses the Gateway reservation projection and a Gateway-managed snapshot of the session IDs; the local lease journal alone cannot establish that no reservation is active. Remote sessions under other accounts remain outside this change and are not included in the LABUSER handoff.
 
 An unknown or inconsistent session inventory still fails closed because the Station cannot reliably notify and release the local sessions. Hybrid fails closed when local-mode state is unknown; Dedicated ignores local-mode state because the profile does not support that feature.
 

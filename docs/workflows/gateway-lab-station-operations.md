@@ -218,9 +218,10 @@ same release command. A successful early release marks the session lifecycle
 new session cycle. The reservation is marked complete only at its scheduled
 end. A reconnect resets the deadline. If the Station is unavailable, a safety
 state is unknown, or active use is detected, disconnect cleanup waits for the
-scheduled reservation end, which remains the final fallback. Windows RDP and
-Linux XRDP retain a 240-second disconnected-session limit so the Gateway retry
-at 180 seconds runs first. FMU-only lifecycles do not need a Station close
+scheduled reservation end, which remains the final fallback. Windows RDP
+retains a 240-second disconnected-session limit so the Gateway retry at
+180 seconds runs first. On Linux, the host administrator controls any
+host-wide XRDP timeout. FMU-only lifecycles do not need a Station close
 result.
 
 Station cleanup does not run energy policies. On Windows, AppControl closes the
@@ -325,15 +326,14 @@ flowchart TD
         L_RETRY -->|"Still disconnected"| L_CLOSE2["Retry orderly Tiny Desk close once"]
         L_CLOSE2 -->|"Success"| L_DONE
         L_CLOSE2 -->|"Failure"| L_WAIT["Keep the disconnected XRDP session for Gateway release-session"]
-        L_WAIT -. "Independent OS safety limit" .-> L_LIMIT["XRDP disconnected-session limit: 240 s after OS disconnect"]
     end
 ```
 
 When local cleanup succeeds, Lab Station publishes the result; it does not
 run the Gateway's energy phases. When both local attempts fail, the desktop is
-left available for the Gateway's orderly `release-session` retry. The 240-second
-RDP/XRDP limit is an independent operating-system safety net, not an energy
-phase or the normal close path.
+left available for the Gateway's orderly `release-session` retry. Windows RDP
+has an independent 240-second operating-system limit. Linux XRDP follows the
+host's configured disconnect policy.
 
 ### Gateway disconnect release and reservation end
 
@@ -461,7 +461,7 @@ The start path is normally:
    matrix](lab-station-session-policy-matrix.md).
 4. Record every attempt in `reservation_operations` and move the local projection to `ACTIVE` only after success.
 
-The end path normally runs the reservation's matching `release-session` without rebooting and can request a shutdown or hibernation action. On a Dedicated station, matching reservation Release logs off active local non-LABUSER console sessions and the managed remote LABUSER session (RemoteApp/RDP on Windows; XRDP/Tiny Desk on Linux), then restarts an installed FMU Executor and clears its temporary state. Administrative Release logs off the local non-LABUSER console sessions when allowed by the existing Station lease and remote-session protections. A local LABUSER console session remains signed in. Hybrid Release preserves local console sessions. Administrative Release is rejected while a Station lease or any remote LABUSER session is active; without a lease the Station cannot prove whether that remote session is reserved, so it remains protected. Incomplete session or FMU cleanup fails Release, leaves a reservation lease `recovery-required`, and prevents a requested reboot. A reboot is reserved for an explicit operational request, not the normal end-of-reservation path. The worker records the result and moves the local projection to `COMPLETED` only after successful cleanup. Missing host mappings and failed operations are recorded; they must be investigated rather than inferred from an on-chain reservation status.
+The end path normally runs the reservation's matching `release-session` without rebooting and can request a shutdown or hibernation action. On Windows Dedicated, reservation Release logs off active local non-LABUSER console sessions and the managed remote LABUSER session. Administrative Release can log off those local non-LABUSER sessions when the lease and remote-session protections allow it. Windows Hybrid preserves local console sessions. On Linux, reservation Release closes managed remote Tiny Desk sessions for `labuser` and preserves other desktops in both profiles. Release restarts an installed FMU Executor and clears its temporary state. Administrative Release is rejected while a Station lease or any remote LABUSER session is active. Incomplete session or FMU cleanup fails Release, leaves a reservation lease `recovery-required`, and prevents a requested reboot. A reboot is reserved for an explicit operational request, not the normal end-of-reservation path. The worker records the result and moves the local projection to `COMPLETED` only after successful cleanup. Missing host mappings and failed operations are recorded; they must be investigated rather than inferred from an on-chain reservation status.
 
 Each Station checks the lease's `expiresAt` locally as a fail-safe. Linux
 checks from `labstationd`; Windows checks from the setup-managed
@@ -475,10 +475,11 @@ does not trigger Release while its reservation is still active. The agent never
 reuses an uncertain operation ID. Before each attempt it requires a valid
 lease identity, local mode off, and a known session inventory. Hybrid defers
 while any local user session is active; both profiles defer for remote
-non-LABUSER sessions. Dedicated Release closes active local non-LABUSER console
-sessions and the managed remote LABUSER session. A local LABUSER session may
-remain signed in. Unknown or corrupted lease identity remains blocked for
-operator repair.
+non-LABUSER sessions. On Windows Dedicated, Release closes active local
+non-LABUSER console sessions and the managed remote LABUSER session. On Linux,
+Release closes only managed Tiny Desk sessions. Local LABUSER sessions remain
+signed in. Unknown or corrupted lease identity remains blocked for operator
+repair.
 
 Dispatcher v2 uses the same durable operation-status protocol over SSH and
 WinRM. Gateway queries `operation.status` before dispatch, retains the original
@@ -494,10 +495,10 @@ protects its own session state when Gateway connectivity is unavailable.
 
 Lab Manager's operator `Prepare`/`Release` controls follow the same physical
 profile rules and carry no reservation context. The Station rejects them while
-an active Station lease or pending recovery is persisted. Dedicated `Release`
-closes active local non-LABUSER console sessions; local LABUSER remains signed
-in. Hybrid `Release` preserves the local console user. Administrative `Release`
-is also blocked by any remote LABUSER session. Administrative `Prepare` may
+an active Station lease or pending recovery is persisted. Windows Dedicated
+`Release` can close active local non-LABUSER console sessions. Windows Hybrid
+and both Linux profiles preserve local desktops. Administrative `Release` is
+also blocked by any remote LABUSER session. Administrative `Prepare` may
 handoff a remote LABUSER session only after Gateway proves that no mapped-lab
 reservation is active or imminent. `Enable Local` is hybrid-only. The current
 v3 path requires a fresh session inventory, no remote LABUSER session, and no

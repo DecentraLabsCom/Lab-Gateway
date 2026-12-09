@@ -399,9 +399,9 @@ released but leaves the reservation active; a later connection can begin a new
 session cycle. Only the scheduled end marks the reservation complete. The
 deadline resets on a later disconnect. If a Station or required safety state is
 unavailable, unknown, or indicates active use, the worker waits for the
-scheduled end, which remains the final fallback. Windows RDP and Linux XRDP
-retain a 240-second disconnected-session safety limit so the Gateway retry can
-run first. FMU-only lifecycles do not need a Station close result. A reconnect
+scheduled end, which remains the final fallback. Windows RDP retains a
+240-second disconnected-session safety limit. On Linux, the host administrator
+controls any host-wide XRDP timeout. FMU-only lifecycles do not need a Station close result. A reconnect
 after grace expiry is recorded even while release is running. If it arrives
 after Station closed the applications and remains connected before the worker
 claims `ENDING`, the worker starts a new `pre_start`, `start`, `prepare-session`,
