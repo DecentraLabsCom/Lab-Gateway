@@ -30,10 +30,24 @@ each Lite owns the complete local management path.
 
 ### Windows stations: WinRM credentials and TLS trust
 
-Both current Windows v3 and legacy Windows v2 Stations use WinRM over HTTPS.
-WinRM credentials are deliberately separate from `hosts.json`. A host refers
-to a `credential_ref`; the ops worker encrypts the corresponding credentials
-using the required `OPS_SECRETS_KEY`.
+For a fresh install, create the RDP connection for the Station in Guacamole.
+In **Lab Station Ops**, use **Register Windows for setup** on the unregistered
+RDP target, or **Create Windows enrollment code** on a registered host without
+WinRM credentials. The new host must be in `STATION_MANAGEMENT_CIDRS`. Use the
+Gateway HTTPS address that the Station can reach and trust.
+
+Paste the code in the elevated Lab Station setup wizard and finish the WinRM
+step. The code selects the inventory address and configured Station profile.
+It expires after 15 minutes or one successful enrollment. The Gateway checks
+that the WinRM listener at the registered address presents the certificate
+reported by setup, then stores the generated credential encrypted. Confirm the
+SHA-256 fingerprint shown on the Station through **WinRM TLS trust** before
+using remote management. Manual WinRM setup remains available for other
+topologies and already configured credentials.
+
+Windows v3 Stations use WinRM over HTTPS. WinRM credentials are deliberately
+separate from `hosts.json`. A host refers to a `credential_ref`; the ops worker
+encrypts the corresponding credentials using the required `OPS_SECRETS_KEY`.
 
 WinRM certificate trust is also separate from the credentials. The preferred
 operator path is to retrieve the certificate from the host card's `WinRM TLS
@@ -597,7 +611,7 @@ actions in its platform logs, heartbeat, and operation-specific telemetry.
 
 ## Connectivity requirements
 
-- **Wake-on-LAN:** on Linux, activate `docker-compose.wol.yml` so `ops-worker` and `guacd` have static macvlan endpoints on the Station VLAN. Exclude `WOL_LAN_IP_RANGE` from the dynamic pool on the actual DHCP server, whether that is the router or `dnsmasq` on the Gateway host; the Compose overlay and `setup.sh` do not edit DHCP configuration. Check leases before changing an existing pool. Configure distinct fixed `WOL_LAN_OPS_WORKER_IPV4` and `WOL_LAN_GUACD_IPV4` values so Station WinRM and RDP firewall scopes do not drift when containers are recreated. Leave `WOL_LAN_GATEWAY` empty for an isolated VLAN, or set the actual VLAN router when targets exist outside the configured subnet. Persist the directed broadcast (for example `10.192.38.255`) in the host entry and as Guacamole's `wol-broadcast-addr`, alongside `wol-send-packet=true` and `wol-mac-addr`. The target Station's firmware and network interface must support and be configured for magic-packet wake.
+- **Wake-on-LAN and Station network sources:** on Linux, activate `docker-compose.wol.yml` so `ops-worker`, `guacd`, and `camera-relay` have static macvlan endpoints on the Station VLAN. Exclude `WOL_LAN_IP_RANGE` from the dynamic pool on the actual DHCP server, whether that is the router or `dnsmasq` on the Gateway host; the Compose overlay and `setup.sh` do not edit DHCP configuration. Check leases before changing an existing pool. Configure distinct fixed `WOL_LAN_OPS_WORKER_IPV4`, `WOL_LAN_GUACD_IPV4`, and `WOL_LAN_CAMERA_RELAY_IPV4` values so Windows WinRM/RDP sources and the camera source used by Windows or Linux Stations stay fixed. `setup.sh` suggests for `camera-relay` the first usable address after the larger of the `guacd` and `ops-worker` addresses when it falls inside the reserved range and is not the VLAN gateway; confirm the range is excluded from DHCP. Gateway publishes them at `/.well-known/lab-station-network.json` for clients in the Station subnet. Set `STATION_NETWORK_CONFIG_AUTHORITATIVE=false` if NAT changes the addresses a Station sees. Leave `WOL_LAN_GATEWAY` empty for an isolated VLAN, or set the actual VLAN router when targets exist outside the configured subnet. Persist the directed broadcast (for example `10.192.38.255`) in the host entry and as Guacamole's `wol-broadcast-addr`, alongside `wol-send-packet=true` and `wol-mac-addr`. The target Station's firmware and network interface must support and be configured for magic-packet wake.
 - **Station management:** Windows v2 hosts use WinRM HTTPS on 5986; Linux v3 hosts use SSH on their configured port (22 by default), Ed25519 service credentials, a pinned host key, and the forced Station dispatcher. Set `STATION_MANAGEMENT_CIDRS` to the destination CIDR(s) containing the Station addresses managed by this Gateway. This may differ from the Gateway's source or macvlan subnet; list multiple Station networks as comma-separated CIDRs. `WINRM_MANAGEMENT_CIDRS` remains a compatibility alias.
 - **Guacamole:** `guacd` can reach the station's configured RDP, VNC, or SSH service over the lab network.
 - **FMU station mode:** when `FMU_BACKEND_MODE=station`, `fmu-runner` can reach `FMU_STATION_BASE_URL` and authenticate with `FMU_STATION_INTERNAL_TOKEN`.
@@ -605,8 +619,9 @@ actions in its platform logs, heartbeat, and operation-specific telemetry.
 
 Linux host rows declare `platform: linux`, `contract.major: 3`, and
 `management.transport: ssh`. Generate a per-host key from Lab Manager, install
-the public key with `labstationctl setup --management-public-key`, preview and
-confirm the SSH host-key fingerprint, then verify the authenticated Station v3
+the public key with the command from Lab Manager, and use the included HTTPS
+address if it is reachable from the Station. Preview and confirm the SSH
+host-key fingerprint, then verify the authenticated Station v3
 identity. An open port alone remains `trust-pending` and is not a ready Station.
 
 The canonical Station v3 schemas and Windows/Linux fixtures live in
@@ -616,6 +631,18 @@ a completed warning; only exit code 2 or higher fails a reservation step.
 
 No station management service, WinRM or SSH listener, RDP endpoint, or FMU
 executor should be reachable from the public Internet.
+
+### Apply a Guacamole RDP template
+
+On the Station row in **Lab Station Ops**, select **RDP template** for the
+connection you want to configure. Lab Manager shows the exact parameter
+changes for that connection before writing them. Windows uses the registered
+installation path to select AppControl RemoteApp. Keep any application
+arguments appropriate to that connection. Linux graphical profiles receive
+the Tiny Desk compatibility settings, including disabling the Graphics
+Pipeline Extension. The template preserves the RDP credential, network target,
+and existing certificate verification settings. Verify a fresh connection after
+applying the template.
 
 ## Failure handling and observability
 

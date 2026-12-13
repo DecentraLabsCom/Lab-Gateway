@@ -10,7 +10,7 @@ function loadModule() {
   const context = vm.createContext({
     console,
     URL,
-    window: { location: { origin: 'https://gateway.example' } },
+    window: { location: { protocol: 'https:', origin: 'https://gateway.example:8443' } },
   });
   vm.runInContext(fs.readFileSync(scriptPath, 'utf8'), context, {
     filename: 'lab-manager-host-modals.js',
@@ -166,7 +166,8 @@ test('SSH onboarding generates an encrypted key and pins only an out-of-band fin
   await new Promise(resolve => setTimeout(resolve, 0));
 
   assert.deepEqual(JSON.parse(requests[1].options.body), { username: 'labstation-ops' });
-  assert.match(prompts[0].message, /sudo labstationctl setup --profile hybrid --ssh-port 2222/);
+  assert.ok(prompts[0].message.includes("sudo sh ./install.sh --profile 'hybrid' --management-public-key 'ssh-ed25519 AAAA test' --gateway-address 'https://gateway.example:8443'"));
+  assert.ok(prompts[0].message.includes("sudo labstationctl setup --profile 'hybrid' --ssh-port 2222 --management-public-key 'ssh-ed25519 AAAA test' --gateway-address 'https://gateway.example:8443'"));
   assert.equal(requests[3].options.method, 'POST');
   assert.deepEqual(JSON.parse(requests[3].options.body), { fingerprint });
   assert.equal(requests[4].url, '/ops/api/station/hosts/linux-40/verify');

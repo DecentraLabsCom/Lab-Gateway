@@ -36,6 +36,7 @@ local specs = {
     "tests.unit.lab_manager_admin_access_spec",
     "tests.unit.lab_content_config_spec",
     "tests.unit.ops_access_config_spec",
+    "tests.unit.lab_station_network_config_spec",
     "tests.unit.demo_guard_spec",
     "tests.unit.demo_handoff_spec",
     "tests.unit.access_code_exchange_spec",

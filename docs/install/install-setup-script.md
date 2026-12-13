@@ -114,15 +114,24 @@ The script guides you through the following steps automatically:
    asks whether to activate the physical Station LAN WoL overlay on Linux.
    When enabled, it asks for the parent NIC, Station subnet, whether the VLAN
    has a router, the optional gateway address, and the reserved macvlan range.
-   It also asks for distinct fixed IPv4 addresses for `guacd` and `ops-worker`
-   inside the reserved range. It writes `COMPOSE_FILE`, `WOL_LAN_PARENT`,
-   `WOL_LAN_SUBNET`, `WOL_LAN_IP_RANGE`, `WOL_LAN_GUACD_IPV4`, and
-   `WOL_LAN_OPS_WORKER_IPV4` to `.env`, plus `WOL_LAN_GATEWAY` when routed mode
-   is selected. Exclude `WOL_LAN_IP_RANGE` from the actual DHCP server's dynamic
+   It asks for fixed IPv4 addresses for `guacd` and `ops-worker`, then suggests
+   the address after the larger one for `camera-relay` when that is a usable
+   host address inside the reserved range and not the VLAN gateway. Exclude the
+   range from DHCP before accepting the suggestion. You can enter another
+   address; if no safe next address is
+   available, the field remains required. Existing values are preserved. It writes `COMPOSE_FILE`,
+   `WOL_LAN_PARENT`, `WOL_LAN_SUBNET`, `WOL_LAN_IP_RANGE`,
+   `WOL_LAN_GUACD_IPV4`, `WOL_LAN_OPS_WORKER_IPV4`, and
+   `WOL_LAN_CAMERA_RELAY_IPV4` to `.env`; routed mode also writes
+   `WOL_LAN_GATEWAY`. Exclude `WOL_LAN_IP_RANGE` from the actual DHCP server's dynamic
    pool; that may be the router or dnsmasq on the Gateway host. The wizard only
    configures Compose and does not edit host/router DHCP. Check existing leases
    before changing a pool. Leave `WOL_LAN_GATEWAY` empty for an isolated VLAN.
-   On Windows,
+   The Gateway publishes a Station network document over HTTPS when the overlay
+   is active. Set `STATION_NETWORK_CONFIG_AUTHORITATIVE=false` if NAT changes
+   the source addresses seen by Stations; Windows and Linux then keep their
+   manual source-address prompts. The published camera-relay source is used by
+   camera configuration on both Station platforms. On Windows,
    `setup.bat` leaves this Linux-only overlay disabled. The script then
    configures FMU access and, for Full Gateways, bundled, external, or disabled
    AAS support. It also asks whether to enable camera support. If enabled, it

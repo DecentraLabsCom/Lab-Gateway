@@ -140,6 +140,12 @@ demand and serves it to the Gateway over the station's Gateway-facing
 address. The source URL and credentials for the camera remain on the station.
 Keep the station-to-Gateway hop on a private lab network or VPN.
 
+With the Gateway's Linux LAN overlay enabled, `camera-relay` reaches Windows and
+Linux Stations from its fixed `WOL_LAN_CAMERA_RELAY_IPV4` address. The Gateway
+network document publishes that shared source address for local-camera
+configuration on both platforms. Without the overlay, or when NAT changes the
+source seen by a Station, provide the observed address manually.
+
 The station generates `gateway-source.yml` with entries for `cam-<id>-low` and,
 for IP cameras with two configured profiles, `cam-<id>-high`. Keep the Station
 mapped to the physical lab in Operations and establish its WinRM HTTPS or SSH

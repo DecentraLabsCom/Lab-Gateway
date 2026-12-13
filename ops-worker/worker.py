@@ -2571,6 +2571,7 @@ _WORKER_BLUEPRINT_PROVIDERS = {
     "safe_connection_response": safe_connection_response,
     "safe_host_inventory_entry": safe_host_inventory_entry,
     "save_winrm_credentials": save_winrm_credentials,
+    "validate_winrm_catalog": validate_winrm_catalog,
     "stream_with_context": stream_with_context,
     "text": text,
     "time": time,

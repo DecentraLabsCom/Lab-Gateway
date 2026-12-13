@@ -31,10 +31,12 @@ from wake_ops_blueprint import create_wake_ops_blueprint
 from shutdown_ops_blueprint import create_shutdown_ops_blueprint
 from timeline_blueprint import create_timeline_blueprint
 from winrm_credentials_blueprint import create_winrm_credentials_blueprint
+from winrm_enrollment import create_winrm_enrollment_blueprint
 from winrm_trust_blueprint import create_winrm_trust_blueprint
 from winrm_trust_mutation_blueprint import create_winrm_trust_mutation_blueprint
 from winrm_trust_preview_blueprint import create_winrm_trust_preview_blueprint
 from station_api_blueprint import create_station_api_blueprint
+from station_rdp_template import create_station_rdp_template_blueprint
 from reservation_connection_blueprint import create_reservation_connection_blueprint
 
 
@@ -305,6 +307,7 @@ def register_blueprints(app: Flask, providers: Mapping[str, Any]) -> None:
             ),
             discover_candidate=lambda connection: get("discover_labstation_candidate")(connection),
             enough_discovery_signals=get("ENOUGH_DISCOVERY_SIGNALS"),
+            validate_enrollment_host=lambda host: get("validate_winrm_catalog")({"hosts": [host]}),
             build_host=lambda payload, connection: get("build_provisioned_host")(
                 payload,
                 connection,
@@ -437,6 +440,17 @@ def register_blueprints(app: Flask, providers: Mapping[str, Any]) -> None:
             ),
         )
     )
+    app.register_blueprint(create_winrm_enrollment_blueprint(
+        find_host=lambda name: get("HOSTS").get(name),
+        project_host=lambda host: get("safe_host_inventory_entry")(host),
+        fetch_certificate=lambda host: get("_fetch_winrm_peer_certificate")(host),
+        save_credentials=lambda *args: get("save_winrm_credentials")(*args, replace=False),
+        reload_hosts=lambda: get("reload_hosts")(),
+    ))
+    app.register_blueprint(create_station_rdp_template_blueprint(
+        find_host=lambda name: get("HOSTS").get(name),
+        get_engine=lambda: get("GUACAMOLE_DB_ENGINE"),
+    ))
     app.register_blueprint(
         create_hosts_reload_blueprint(
             reload_hosts=lambda: get("reload_hosts")(),

@@ -131,6 +131,9 @@ WOL_LAN_SUBNET=10.192.38.0/24
 WOL_LAN_IP_RANGE=10.192.38.240/28
 WOL_LAN_GUACD_IPV4=10.192.38.241
 WOL_LAN_OPS_WORKER_IPV4=10.192.38.242
+WOL_LAN_CAMERA_RELAY_IPV4=10.192.38.243
+# Set false if NAT changes the source addresses seen by Stations.
+STATION_NETWORK_CONFIG_AUTHORITATIVE=true
 # WOL_LAN_GATEWAY=10.192.38.1
 ```
 
@@ -141,13 +144,28 @@ service. Check leases before changing an existing pool. For example, with a
 `/24` subnet and `WOL_LAN_IP_RANGE=10.192.38.240/28`, reserve hosts `.240–.254`
 for macvlan and end the DHCP pool at `.239` or earlier; `.255` is broadcast. If
 `dnsmasq` loads `/etc/dnsmasq.d` through `conf-dir`, keep backup files outside
-that directory. Choose two distinct unused host addresses inside the reserved
-range for `guacd` and `ops-worker`. Compose pins them so the RDP and WinRM source
-addresses remain stable after container recreation. `WOL_LAN_GATEWAY` is
+that directory. Choose unused host addresses inside the reserved range for
+`guacd` and `ops-worker`. `setup.sh` suggests the address after the larger of
+those two for `camera-relay` when it remains inside the reserved range and is
+not the VLAN gateway. For manual Compose configuration, use that same address
+when it is free; check DHCP leases first. Compose pins the three addresses so the
+Windows RDP/WinRM sources and the camera reader source used by Windows or Linux
+Stations remain stable after container recreation. `WOL_LAN_GATEWAY` is
 optional for an isolated VLAN; if configured,
 it must be the Station VLAN router. The overlay is Linux-only and preserves
-the services' existing private Compose networks. Validate it with
-`docker compose config --quiet` before starting the stack.
+the services' existing private Compose networks. With the overlay enabled,
+OpenResty serves `/.well-known/lab-station-network.json` over the existing
+Gateway HTTPS listener. Windows firewall setup and camera configuration on
+both Station platforms ask for the Gateway HTTPS address when it has not
+already been saved, then build this fixed path. The endpoint only responds to
+clients whose source is inside `WOL_LAN_SUBNET`; use a hostname with a trusted
+certificate that resolves to an HTTPS listener reachable from the Station
+VLAN. If a reverse proxy is used, configure OpenResty's trusted `real_ip`
+settings for that proxy so it can verify the Station source; never trust
+arbitrary forwarded headers.
+Set `STATION_NETWORK_CONFIG_AUTHORITATIVE=false` if NAT changes the addresses a
+Station sees; clients then ask for the manual source values.
+Validate it with `docker compose config --quiet` before starting the stack.
 
 For a Full gateway, configure the credentials used by opaque access-code
 redemption and FMU session observation. The JSON values must be valid JSON

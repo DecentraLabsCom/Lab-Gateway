@@ -130,6 +130,29 @@ runner.describe("Ops and Lab Manager access configuration", function()
         runner.assert.truthy(block:find("SECURITY_ALLOW_PRIVATE_NETWORKS", 1, true))
         runner.assert.truthy(block:find("ADMIN_ALLOWED_CIDRS", 1, true))
     end)
+
+    runner.it("keeps Station WinRM enrollment behind the internal token handoff", function()
+        local conf = resolve_conf_path()
+        local block = extract_location_block(conf, "= /.well-known/lab-station-winrm-enrollment")
+
+        runner.assert.truthy(block:find('method ~= "GET" and method ~= "POST"', 1, true))
+        runner.assert.truthy(block:find("ngx.var.args ~= nil", 1, true))
+        runner.assert.truthy(block:find("OPS_INTERNAL_AUTH_TOKEN", 1, true))
+        runner.assert.truthy(block:find("set_header", 1, true))
+        runner.assert.truthy(block:find('proxy_set_header Authorization ""', 1, true))
+        runner.assert.truthy(block:find('proxy_set_header Cookie ""', 1, true))
+        runner.assert.truthy(block:find("/api/station/winrm-enrollment/redeem", 1, true))
+        runner.assert.truthy(block:find("client_max_body_size 1k", 1, true))
+    end)
+
+    runner.it("serves the Station network document through its dedicated Lua handler", function()
+        local conf = resolve_conf_path()
+        local block = extract_location_block(conf, "= /.well-known/lab-station-network.json")
+
+        runner.assert.truthy(block:find("default_type application/json", 1, true))
+        runner.assert.truthy(block:find("Cache-Control", 1, true))
+        runner.assert.truthy(block:find("content_by_lua_file /etc/openresty/lua/lab_station_network_config.lua", 1, true))
+    end)
 end)
 
 return runner

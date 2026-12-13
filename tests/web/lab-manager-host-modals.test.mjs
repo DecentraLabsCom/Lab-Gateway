@@ -10,7 +10,7 @@ function loadModule() {
   const context = vm.createContext({
     console,
     URL,
-    window: { location: { origin: 'https://gateway.example' }, confirm: () => true },
+    window: { location: { origin: 'https://gateway.example', protocol: 'https:' }, confirm: () => true },
   });
   vm.runInContext(fs.readFileSync(scriptPath, 'utf8'), context, {
     filename: 'lab-manager-host-modals.js',
@@ -62,6 +62,84 @@ function modalFields() {
 function response(body, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
 }
+
+test('creates a Windows enrollment code and applies only confirmed RDP template changes', async () => {
+  const module = loadModule();
+  const requests = [];
+  const prompts = [];
+  const changes = [{ parameter: 'disable-gfx', before: null, after: 'true' }];
+  let confirmed = false;
+  const controller = module.createController({
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      if (url.endsWith('winrm-enrollment')) return response({ code: 'example-code' }, 201);
+      return response({ changes, template: 'Linux Tiny Desk / XRDP', connection: 'Bench' });
+    },
+    provisioningController: { save: async () => true },
+    credentialsController: { save: async () => {} },
+    documentImpl: { createElement: () => ({}) },
+    promptImpl: (_text, value) => prompts.push(value),
+    confirmImpl: text => {
+      assert.match(text, /disable-gfx: \(unset\) → true/);
+      return confirmed;
+    },
+  });
+  await controller.openWinrmEnrollment('bench');
+  assert.deepEqual(prompts, ['https://gateway.example|example-code']);
+  await controller.openRdpTemplate('bench', 42);
+  assert.equal(requests.length, 2);
+  confirmed = true;
+  await controller.openRdpTemplate('bench', 42);
+  assert.equal(requests[3].url, '/ops/api/station/hosts/bench/connections/42/rdp-template');
+  assert.equal(requests[3].options.method, 'POST');
+  assert.deepEqual(JSON.parse(requests[3].options.body), { changes });
+});
+
+test('pre-registers only the Station RDP target for Windows enrollment', async () => {
+  const module = loadModule();
+  const fields = modalFields();
+  const events = [];
+  const prompts = [];
+  const station = {
+    address: '10.0.0.4',
+    nameCandidates: ['station-4'],
+    connections: [
+      { id: 'ssh-4', protocol: 'ssh', hostname: '10.0.0.4' },
+      { id: 'rdp-4', protocol: 'rdp', hostname: '10.0.0.4' },
+    ],
+  };
+  const controller = module.createController({
+    fields,
+    getStation: () => station,
+    candidateState: {},
+    hostMetadata: {},
+    hostState: {},
+    fetchImpl: async (url, options) => {
+      events.push(['fetch', url, options]);
+      return response({ code: 'example-code' }, 201);
+    },
+    provisioningController: { save: async payload => events.push(['save', payload]) || true },
+    credentialsController: { save: async () => {} },
+    documentImpl: { createElement: () => ({ value: '', textContent: '' }) },
+    promptImpl: (_text, value) => prompts.push(value),
+  });
+
+  controller.openProvision('station-4', true);
+  assert.equal(fields.provisionConnectionId.value, 'rdp-4');
+  assert.equal(fields.provisionHostAddress.value, '10.0.0.4');
+  assert.equal(fields.provisionHostAddress.readOnly, true);
+  await controller.saveProvision();
+
+  assert.equal(events[0][0], 'save');
+  assert.deepEqual(JSON.parse(JSON.stringify(events[0][1])), {
+    connectionId: 'rdp-4', name: '10.0.0.4', address: '10.0.0.4', mac: '', broadcast: '',
+    credentialRef: '10.0.0.4', platform: 'windows', managementTransport: 'winrm', managementPort: 5986,
+    profile: 'dedicated', stationCommand: '/usr/bin/labstationctl', labstationPath: 'C:\\Lab Station',
+    pendingWinrmEnrollment: true, contractMajor: 3,
+  });
+  assert.equal(events[1][1], '/ops/api/station/hosts/10.0.0.4/winrm-enrollment');
+  assert.deepEqual(prompts, ['https://gateway.example|example-code']);
+});
 
 test('keeps provision, edit and credential modal payloads inside one host controller', async () => {
   const module = loadModule();

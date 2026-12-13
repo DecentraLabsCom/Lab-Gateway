@@ -83,6 +83,21 @@ def test_credential_runtime_resolves_mutable_cache_and_store_path_at_call_time()
     assert runtime.read_winrm_credentials_store() == {"path": "second.json"}
 
 
+def test_credential_runtime_can_save_enrollment_without_replacing_existing_credentials():
+    calls = []
+    context, _cache, _state, _calls = _context(
+        calls=calls,
+        normalize_credential_ref=lambda _value: "station-ref",
+        read_credentials_store_impl=lambda _path: {"credentials": {"station-ref": {"ciphertext": "existing"}}},
+    )
+    runtime = create_credential_runtime(context)
+
+    with pytest.raises(FileExistsError):
+        runtime.save_winrm_credentials("station-ref", r".\LabGatewaySvc", "new-secret", replace=False)
+
+    assert not any(call[0] == "save" for call in calls)
+
+
 def test_credential_context_is_immutable():
     context, _cache, _state, _calls = _context()
 

@@ -105,6 +105,9 @@ def build_provisioned_host(
     if isinstance(raw_contract_major, bool) or raw_contract_major not in (2, 3, "2", "3"):
         return None, "contractMajor must be 2 or 3"
     contract_major = int(raw_contract_major)
+    profile = str(payload.get("profile") or "").strip().lower()
+    if profile and profile not in {"dedicated", "hybrid"}:
+        return None, "Windows profile must be dedicated or hybrid"
 
     credential_ref = str(payload.get("credentialRef") or address).strip()
     labstation_path = str(payload.get("labstationPath") or "").strip()
@@ -147,6 +150,8 @@ def build_provisioned_host(
         },
         **station_paths,
     }
+    if profile:
+        host_config["profile"] = profile
     if mac:
         host_config["mac"] = mac
     if broadcast:

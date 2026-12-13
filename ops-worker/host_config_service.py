@@ -233,6 +233,12 @@ def update_dynamic_host(
         write_config(config)
         return updated, None
 
+    if "profile" in payload:
+        profile = str(payload.get("profile") or "").strip().lower()
+        if profile not in {"dedicated", "hybrid"}:
+            return None, "Windows profile must be dedicated or hybrid"
+        updated["profile"] = profile
+
     if "heartbeatPath" in payload:
         heartbeat_path = str(payload.get("heartbeatPath") or "").strip()
         if not heartbeat_path:

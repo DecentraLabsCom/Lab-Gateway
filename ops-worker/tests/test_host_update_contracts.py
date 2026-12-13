@@ -1,3 +1,5 @@
+import pytest
+
 import worker
 
 
@@ -56,6 +58,32 @@ def test_update_dynamic_host_contract_updates_fields_and_preserves_operational_d
     }
     assert config["version"] == 2
     assert writes == [config]
+
+
+@pytest.mark.parametrize("profile", ["dedicated", "hybrid"])
+def test_update_dynamic_windows_host_accepts_station_profile(monkeypatch, profile):
+    config = {"hosts": [{"name": "station", "address": "192.168.10.17", "management_transport": "winrm"}]}
+    writes = []
+    _configure(monkeypatch, config, write=writes.append)
+
+    updated, error = worker.update_dynamic_host("station", {"profile": profile})
+
+    assert error is None
+    assert updated is not None
+    assert updated["profile"] == profile
+    assert writes == [config]
+
+
+def test_update_dynamic_windows_host_rejects_linux_only_profile_without_writing(monkeypatch):
+    config = {"hosts": [{"name": "station", "management_transport": "winrm"}]}
+    writes = []
+    _configure(monkeypatch, config, write=writes.append)
+
+    updated, error = worker.update_dynamic_host("station", {"profile": "fmu-only"})
+
+    assert updated is None
+    assert error == "Windows profile must be dedicated or hybrid"
+    assert writes == []
 
 
 def test_update_dynamic_host_contract_rejects_static_catalog_entry_without_writing(monkeypatch):

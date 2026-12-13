@@ -117,6 +117,67 @@ def test_host_provision_route_contract_rejects_insufficient_discovery(client, mo
     build_host.assert_not_called()
 
 
+def test_host_pre_registration_requires_the_guacamole_target_and_catalog_validation(client, monkeypatch):
+    _connection_value, calls = _configure_success(monkeypatch, discovery={"status": "host-resolves"})
+    discover = Mock()
+    monkeypatch.setattr(worker, "discover_labstation_candidate", discover)
+    validate = Mock()
+    monkeypatch.setattr(worker, "validate_winrm_catalog", validate)
+    payload = {
+        "connectionId": 42, "platform": "windows", "pendingWinrmEnrollment": True,
+        "address": "lab-ws-42", "credentialRef": "lab-ws-42",
+    }
+
+    rejected = client.post("/api/hosts/provision", json={**payload, "address": "other-host"})
+    assert rejected.status_code == 400
+    result = client.post("/api/hosts/provision", json=payload)
+
+    assert result.status_code == 200
+    assert result.json["discoveryStatus"] == "enrollment-pending"
+    discover.assert_not_called()
+    validate.assert_called_once_with({"hosts": [_host_config()]})
+    assert ("upsert", _host_config()) in calls
+
+
+def test_host_pre_registration_rejects_non_rdp_linux_or_unbound_credentials(client, monkeypatch):
+    connection, _calls = _configure_success(monkeypatch, discovery={"status": "host-resolves"})
+    payload = {
+        "connectionId": 42, "platform": "windows", "pendingWinrmEnrollment": True,
+        "address": "lab-ws-42", "credentialRef": "lab-ws-42",
+    }
+    validate = Mock()
+    monkeypatch.setattr(worker, "validate_winrm_catalog", validate)
+
+    for override in (
+        {"platform": "linux"},
+        {"credentialRef": "another-station"},
+    ):
+        response = client.post("/api/hosts/provision", json={**payload, **override})
+        assert response.status_code == 400
+    connection["protocol"] = "ssh"
+    response = client.post("/api/hosts/provision", json=payload)
+
+    assert response.status_code == 400
+    validate.assert_not_called()
+
+
+def test_host_pre_registration_rejects_addresses_outside_management_allowlist(client, monkeypatch):
+    _connection_value, calls = _configure_success(monkeypatch, discovery={"status": "host-resolves"})
+    monkeypatch.setattr(
+        worker,
+        "validate_winrm_catalog",
+        Mock(side_effect=ValueError("Station address is outside STATION_MANAGEMENT_CIDRS")),
+    )
+    response = client.post("/api/hosts/provision", json={
+        "connectionId": 42, "platform": "windows", "pendingWinrmEnrollment": True,
+        "address": "lab-ws-42", "credentialRef": "lab-ws-42",
+    })
+
+    assert response.status_code == 400
+    assert "STATION_MANAGEMENT_CIDRS" in response.json["error"]
+    assert not any(call[0] == "upsert" for call in calls)
+
+
 def test_host_provision_route_contract_uses_discovered_mac_without_mutating_payload(client, monkeypatch):
     discovery = {
         "status": "winrm-reachable",

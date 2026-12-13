@@ -52,6 +52,7 @@
             stopHeartbeatStream = () => {},
         } = callbacks;
         let provisionStationKey = '';
+        let pendingEnrollment = false;
         function renderProvisionNameCandidates(candidates) {
             const target = fields.provisionHostNameCandidates;
             if (!target) return;
@@ -67,7 +68,7 @@
             });
         }
 
-        function openProvision(stationKey) {
+        function openProvision(stationKey, pendingWinrmEnrollment = false) {
             const station = getStation(stationKey);
             const provision = fields;
             if (
@@ -82,23 +83,33 @@
                 showToast('Host provisioning modal is unavailable', 'error');
                 return;
             }
-            const representative = station.connections[0];
+            const representative = pendingWinrmEnrollment
+                ? station.connections.find(connection => connection.protocol === 'rdp')
+                : station.connections[0];
+            if (!representative) return;
             const state = candidateState[stationKey] || {};
             const draft = state.opsHostDraft || {};
             const host = station.address || station.nameCandidates[0] || '';
             provisionStationKey = stationKey;
-            provision.provisionConnectionId.value = String(state.connectionId || representative?.id || '');
+            pendingEnrollment = pendingWinrmEnrollment;
+            provision.provisionConnectionId.value = String((pendingEnrollment ? representative.id : state.connectionId || representative.id) || '');
             provision.provisionHostName.value = draft.name || host;
             renderProvisionNameCandidates(draft.nameCandidates || station.nameCandidates);
-            provision.provisionHostAddress.value = draft.address || station.address || '';
+            provision.provisionHostAddress.value = pendingEnrollment ? representative.hostname || station.address : draft.address || station.address || '';
+            provision.provisionHostAddress.readOnly = pendingEnrollment;
             provision.provisionHostMac.value = draft.mac || '';
             provision.provisionHostBroadcast.value = draft.broadcast || '';
-            if (provision.provisionHostPlatform) provision.provisionHostPlatform.value = draft.platform || 'windows';
+            if (provision.provisionHostPlatform) {
+                provision.provisionHostPlatform.value = pendingEnrollment ? 'windows' : draft.platform || 'windows';
+                provision.provisionHostPlatform.disabled = pendingEnrollment;
+            }
             if (provision.provisionContractMajor) provision.provisionContractMajor.value = String(draft.contract?.major || 3);
             if (provision.provisionManagementPort) provision.provisionManagementPort.value = draft.management?.port || draft.management_port || (draft.platform === 'linux' ? 22 : 5986);
             if (provision.provisionProfile) provision.provisionProfile.value = draft.profile || 'dedicated';
             if (provision.provisionStationCommand) provision.provisionStationCommand.value = draft.station?.command || '/usr/bin/labstationctl';
-            if (provision.provisionLabstationPath) provision.provisionLabstationPath.value = deriveLabstationPath(draft);
+            if (provision.provisionLabstationPath) {
+                provision.provisionLabstationPath.value = deriveLabstationPath(draft) || (pendingEnrollment ? 'C:\\Lab Station' : '');
+            }
             updateProvisionFields();
             provision.provisionModal.classList.add('show');
         }
@@ -107,7 +118,12 @@
             const isLinux = fields.provisionHostPlatform?.value === 'linux';
             if (fields.provisionLabstationPath?.closest('.field')) fields.provisionLabstationPath.closest('.field').hidden = isLinux;
             if (fields.provisionContractMajor?.closest('.field')) fields.provisionContractMajor.closest('.field').hidden = isLinux;
-            ['provisionManagementPort', 'provisionProfile', 'provisionStationCommand'].forEach(key => {
+            const profile = fields.provisionProfile;
+            const fmuOnly = profile?.querySelector?.('option[value="fmu-only"]');
+            if (fmuOnly) fmuOnly.disabled = !isLinux;
+            if (!isLinux && profile?.value === 'fmu-only') profile.value = 'dedicated';
+            if (profile?.closest('.field')) profile.closest('.field').hidden = false;
+            ['provisionManagementPort', 'provisionStationCommand'].forEach(key => {
                 const input = fields[key];
                 if (input?.closest('.field')) input.closest('.field').hidden = !isLinux;
             });
@@ -146,11 +162,17 @@
             if (payload.platform === 'windows' && provision.provisionContractMajor) {
                 payload.contractMajor = Number(provision.provisionContractMajor.value || 3);
             }
+            if (pendingEnrollment) {
+                payload.pendingWinrmEnrollment = true;
+                payload.contractMajor = 3;
+            }
             if (payload.platform === 'windows' && !payload.labstationPath) {
                 showToast('Lab Station path is required', 'error');
                 return;
             }
-            await provisioningController.save(payload, provision.provisionSaveButton);
+            if (await provisioningController.save(payload, provision.provisionSaveButton) && pendingEnrollment) {
+                await openWinrmEnrollment(payload.name);
+            }
         }
 
         function openEdit(host) {
@@ -177,9 +199,14 @@
             const isLinux = meta.managementTransport === 'ssh' || meta.platform === 'linux';
             if (edit.editLabstationPath?.closest('.field')) edit.editLabstationPath.closest('.field').hidden = isLinux;
             if (edit.editManagementPort) edit.editManagementPort.value = meta.managementPort || (isLinux ? 22 : 5986);
-            if (edit.editProfile) edit.editProfile.value = meta.profile || 'dedicated';
+            if (edit.editProfile) {
+                edit.editProfile.value = meta.profile === 'server' ? 'dedicated' : meta.profile || 'dedicated';
+                const fmuOnly = edit.editProfile.querySelector?.('option[value="fmu-only"]');
+                if (fmuOnly) fmuOnly.disabled = !isLinux;
+                if (edit.editProfile.closest('.field')) edit.editProfile.closest('.field').hidden = false;
+            }
             if (edit.editStationCommand) edit.editStationCommand.value = meta.stationCommand || '/usr/bin/labstationctl';
-            ['editManagementPort', 'editProfile', 'editStationCommand'].forEach(key => {
+            ['editManagementPort', 'editStationCommand'].forEach(key => {
                 if (edit[key]?.closest('.field')) edit[key].closest('.field').hidden = !isLinux;
             });
             edit.editModal.classList.add('show');
@@ -279,13 +306,14 @@
         }
 
         function buildSshSetupCommands(profile, port, publicKey) {
-            const quotedProfile = quotePosixArgument(profile);
-            const quotedPublicKey = quotePosixArgument(publicKey);
+            const profileArg = ' --profile ' + quotePosixArgument(profile);
+            const connectionArgs = ' --management-public-key ' + quotePosixArgument(publicKey)
+                + (root.location?.protocol === 'https:'
+                    ? ' --gateway-address ' + quotePosixArgument(root.location.origin)
+                    : '');
             return {
-                portable: 'sudo sh ./install.sh --profile ' + quotedProfile
-                    + ' --management-public-key ' + quotedPublicKey,
-                existing: 'sudo labstationctl setup --profile ' + quotedProfile
-                    + ' --ssh-port ' + port + ' --management-public-key ' + quotedPublicKey,
+                portable: 'sudo sh ./install.sh' + profileArg + connectionArgs,
+                existing: 'sudo labstationctl setup' + profileArg + ' --ssh-port ' + port + connectionArgs,
             };
         }
 
@@ -297,6 +325,7 @@
                 'The installer detects the SSH port automatically; do not add --ssh-port.',
                 'Existing installation (for example, installed from a .deb/.rpm package):',
                 commands.existing,
+                'If included, the Gateway address must be reachable over trusted HTTPS from the Station. Change it to the address used on the Station network if needed.',
                 'The private key remains encrypted in Lab Gateway.',
             ].join('\n\n');
         }
@@ -379,6 +408,55 @@
             });
         }
 
+        async function openWinrmEnrollment(host) {
+            if (root.location?.protocol !== 'https:') {
+                showToast('Open Lab Manager over the HTTPS address reachable from the Station.', 'error');
+                return;
+            }
+            try {
+                const response = await fetchImpl(
+                    `/ops/api/station/hosts/${encodeURIComponent(host)}/winrm-enrollment`,
+                    { method: 'POST' },
+                );
+                const data = await response.json();
+                if (!response.ok || !data.code) throw new Error(data.error || `HTTP ${response.status}`);
+                promptImpl(
+                    `Copy this single-use code into Lab Station Setup on ${host}. It expires in 15 minutes. Confirm the WinRM certificate in Lab Manager after setup.`,
+                    root.location.origin + '|' + data.code,
+                );
+            } catch (error) {
+                showToast('WinRM enrollment failed: ' + error.message, 'error');
+            }
+        }
+
+        async function openRdpTemplate(host, connectionId) {
+            const endpoint = `/ops/api/station/hosts/${encodeURIComponent(host)}/connections/${encodeURIComponent(connectionId)}/rdp-template`;
+            try {
+                const previewResponse = await fetchImpl(endpoint);
+                const preview = await previewResponse.json();
+                if (!previewResponse.ok) throw new Error(preview.error || `HTTP ${previewResponse.status}`);
+                if (!preview.changes.length) {
+                    showToast('This connection already matches the Station template.', 'success');
+                    return;
+                }
+                const changes = preview.changes.map(({ parameter, before, after }) =>
+                    `${parameter}: ${before ?? '(unset)'} → ${after ?? '(unset)'}`);
+                if (!confirmImpl([`Apply ${preview.template} to ${preview.connection}?`, '', ...changes].join('\n'))) return;
+                const response = await fetchImpl(endpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ changes: preview.changes }),
+                });
+                if (!response.ok) {
+                    const data = await response.json().catch(() => ({}));
+                    throw new Error(data.error || `HTTP ${response.status}`);
+                }
+                showToast('RDP settings applied to ' + preview.connection + '.', 'success');
+            } catch (error) {
+                showToast('RDP template failed: ' + error.message, 'error');
+            }
+        }
+
         async function manageSshCredential(host, credentialRef) {
             try {
                 let response = await fetchImpl(`/ops/api/station/credentials/${encodeURIComponent(credentialRef)}`);
@@ -392,25 +470,8 @@
                     credential = await response.json().catch(() => ({}));
                 }
                 if (!response.ok) throw new Error(credential.error || `HTTP ${response.status}`);
-                if (credential.publicKey && fields.sshCredentialSetupDialog) {
+                if (credential.publicKey) {
                     showSshCredentialInstructions(host, credential, hostMetadata[host] || {});
-                } else if (credential.publicKey && typeof promptImpl === 'function') {
-                    const meta = hostMetadata[host] || {};
-                    const profile = meta.profile || 'dedicated';
-                    const port = Number(meta.managementPort) || 22;
-                    promptImpl(
-                        `Install this public key for ${credential.username || 'labstation-ops'} on ${host}. The key is prefilled below; copy it into the command for your installation type.
-
-Portable bundle (first installation): from the extracted bundle directory, run:
-sudo sh ./install.sh --profile ${profile} --management-public-key '<key>'
-The installer installs the payload and invokes labstationctl setup, which detects the SSH port automatically. Do not add --ssh-port.
-
-Existing installation (for example, installed from a .deb/.rpm package):
-sudo labstationctl setup --profile ${profile} --ssh-port ${port} --management-public-key '<key>'
-
-The private key remains encrypted in Gateway.`,
-                        credential.publicKey,
-                    );
                 }
                 showToast(`SSH management key ready for ${host}`, 'success');
                 await loadHostInventory({ skipAuthPrompt: true });
@@ -533,6 +594,8 @@ The private key remains encrypted in Gateway.`,
             closeProvision,
             getState,
             openCredentials,
+            openWinrmEnrollment,
+            openRdpTemplate,
             openTrust(host) {
                 if ((hostMetadata[host]?.managementTransport || 'winrm') === 'ssh') {
                     void manageSshTrust(host);

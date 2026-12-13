@@ -1,6 +1,7 @@
 """Composition adapter for managed WinRM credential storage."""
 
 from typing import Any, Dict, Optional
+from threading import Lock
 
 from credential_context import CredentialContext
 
@@ -10,6 +11,7 @@ class CredentialRuntime:
 
     def __init__(self, context: CredentialContext):
         self._context = context
+        self._write_lock = Lock()
 
     def load_fernet(self) -> Any:
         value = self._context.load_fernet_impl(
@@ -40,16 +42,21 @@ class CredentialRuntime:
             data,
         )
 
-    def save_winrm_credentials(self, credential_ref: str, user: str, password: str) -> None:
-        return self._context.save_credentials_impl(
-            credential_ref,
-            user,
-            password,
-            normalize_ref=self.normalize_credential_ref,
-            load_fernet=self.load_fernet,
-            read_store=self.read_winrm_credentials_store,
-            write_store=self.write_winrm_credentials_store,
-        )
+    def save_winrm_credentials(self, credential_ref: str, user: str, password: str, *, replace: bool = True) -> None:
+        with self._write_lock:
+            if not replace:
+                ref = self.normalize_credential_ref(credential_ref)
+                if ref in self.read_winrm_credentials_store()["credentials"]:
+                    raise FileExistsError("WinRM credential is already configured")
+            return self._context.save_credentials_impl(
+                credential_ref,
+                user,
+                password,
+                normalize_ref=self.normalize_credential_ref,
+                load_fernet=self.load_fernet,
+                read_store=self.read_winrm_credentials_store,
+                write_store=self.write_winrm_credentials_store,
+            )
 
     def load_winrm_credentials(self, credential_ref: str) -> Optional[Dict[str, str]]:
         return self._context.load_credentials_impl(

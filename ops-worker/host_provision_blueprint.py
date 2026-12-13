@@ -20,6 +20,7 @@ def create_host_provision_blueprint(
     reload_hosts: Callable[[], Tuple[int, Optional[str]]],
     safe_host_inventory_entry: Callable[..., Dict[str, Any]],
     internal_error_response: Callable[..., Any],
+    validate_enrollment_host: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Blueprint:
     """Create the dynamic host provisioning Blueprint with explicit providers."""
     blueprint = Blueprint("host_provision", __name__)
@@ -39,6 +40,7 @@ def create_host_provision_blueprint(
             safe_host_inventory_entry=safe_host_inventory_entry,
             jsonify=jsonify,
             internal_error_response=internal_error_response,
+            validate_enrollment_host=validate_enrollment_host,
         )
 
     return blueprint

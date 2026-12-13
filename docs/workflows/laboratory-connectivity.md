@@ -69,8 +69,9 @@ Only Marketplace and the selected gateway access URI are normally public. The ba
 | FMU runner | Lab Station FMU executor | Internal HTTP/WSS | FMI/FMU execution when station mode is enabled. |
 | Backend | Smart contracts | JSON-RPC / Web3 | Reservation, authorization, and settlement state. |
 
-For a Linux gateway, the physical Station VLAN is exposed to `ops-worker` and
-`guacd` through the optional `docker-compose.wol.yml` macvlan overlay. The
+For a Linux gateway, the physical Station VLAN is exposed to `ops-worker`,
+`guacd`, and the optional `camera-relay` through the
+`docker-compose.wol.yml` macvlan overlay. The
 overlay is required when Docker bridge traffic is not forwarded to the LAN; it
 leaves the existing private Compose networks in place. Configure the Station
 subnet, parent NIC, reserved container range, and optional VLAN gateway. Leave

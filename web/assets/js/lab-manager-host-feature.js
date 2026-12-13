@@ -161,8 +161,8 @@
         let wakeOpsController;
         let shutdownOpsController;
 
-        function openProvisionHostModal(stationKey) {
-            return hostModalsController?.openProvision(stationKey);
+        function openProvisionHostModal(stationKey, pendingWinrmEnrollment) {
+            return hostModalsController?.openProvision(stationKey, pendingWinrmEnrollment);
         }
 
         function closeProvisionHostModal() {
@@ -389,6 +389,8 @@
                 onWinrm: (...args) => hostActionsController.triggerWinrm(...args),
                 onToggleLocalMode: (...args) => hostActionsController.toggleLocalMode(...args),
                 onCredentials: openWinrmCredentialsModal,
+                onWinrmEnrollment: host => hostModalsController?.openWinrmEnrollment(host),
+                onRdpTemplate: (host, id) => hostModalsController?.openRdpTemplate(host, id),
                 onTrust: openWinrmTrustModal,
                 onFmuStation,
             },

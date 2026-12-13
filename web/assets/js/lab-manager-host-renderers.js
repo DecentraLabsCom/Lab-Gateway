@@ -448,6 +448,12 @@
                 ? `<span class="active-session-tooltip" id="${activeSessionTooltipId}" role="tooltip">${activeSessionDetail}</span>`
                 : '';
             const guacamoleConnections = Array.isArray(guacamole.connections) ? guacamole.connections : [];
+            const rdpTemplateActions = meta.profile === 'fmu-only' ? '' : guacamoleConnections
+                .filter(connection => String(connection?.protocol).toLowerCase() === 'rdp' && /^\d+$/.test(connection?.id))
+                .map(connection => {
+                    const name = escapeHtml(connection.name || `Connection ${connection.id}`);
+                    return `<button type="button" class="host-status-action" data-action="rdp-template" data-connection-id="${Number(connection.id)}" title="Preview RDP template for ${name}">RDP template · ${name}</button>`;
+                }).join(' ');
             const safeConnections = escapeHtml(formatConnectionsStatus(guacamoleConnections));
             const connectionsClass = connectionsStatusClass(guacamole);
             const hasGuacamoleMatchDetails = guacamoleConnections.length > 1;
@@ -485,9 +491,11 @@
                 </div>
                 <div class="host-meta host-address">Address: <span class="mono">${safeAddress}</span></div>
                 <div class="host-meta">Connections: ${guacamoleStatusMarkup}</div>
+                ${rdpTemplateActions ? `<div class="host-meta">${rdpTemplateActions}</div>` : ''}
                 <div class="host-meta">Platform: ${escapeHtml(platformLabel)} · Profile: ${escapeHtml(profileLabel)}${configuredProfileMarkup}</div>
                 <div class="host-meta">Management: ${escapeHtml(transportLabel)}:${escapeHtml(meta.managementPort || (transport === 'ssh' ? 22 : 5986))} · Contract ver.: ${escapeHtml(reportedContractVersion)}${configuredContractMarkup}</div>
                 <div class="host-meta">${escapeHtml(transportLabel)} credentials / ${transport === 'ssh' ? 'host-key trust' : 'TLS trust'}: <button type="button" class="host-status-action" data-action="set-winrm-credentials" title="Set or update ${escapeHtml(transportLabel)} management credentials" aria-label="Set or update ${escapeHtml(transportLabel)} management credentials"><span class="host-status-text ${credentialsConfigured ? 'good' : 'warn'}">${credentialsConfigured ? 'configured' : 'missing'}</span></button> / <button type="button" class="host-status-action" data-action="manage-winrm-trust" title="Manage ${escapeHtml(transportLabel)} trust" aria-label="Manage ${escapeHtml(transportLabel)} trust"><span class="host-status-text ${winrmTrust.className}">${escapeHtml(winrmTrust.label)}</span></button></div>
+                ${transport === 'winrm' && !credentialsConfigured ? '<div class="host-meta"><button type="button" class="host-status-action" data-action="enroll-winrm">Create Windows enrollment code</button></div>' : ''}
             </div>
             <div class="host-state-column">
                 <div class="host-meta host-state" aria-label="Current station state">
@@ -571,7 +579,11 @@
             </div>
             <div class="host-actions">
                 <button class="mini-btn primary" data-action="probe-candidate">Check Lab Station</button>
-                ${canProvisionCandidate(state.status) ? '<button class="mini-btn" data-action="configure-candidate">Configure ops host</button>' : ''}
+                ${canProvisionCandidate(state.status)
+                    ? '<button class="mini-btn" data-action="configure-candidate">Configure ops host</button>'
+                    : station.connections.some(connection => connection.protocol === 'rdp')
+                        ? '<button class="mini-btn" data-action="prepare-winrm-enrollment">Register Windows for setup</button>'
+                        : ''}
             </div>
         `;
         }

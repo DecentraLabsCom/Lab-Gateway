@@ -14,6 +14,8 @@
             onWinrm = () => {},
             onToggleLocalMode = () => {},
             onCredentials = () => {},
+            onWinrmEnrollment = () => {},
+            onRdpTemplate = () => {},
             onTrust = () => {},
             onFmuStation = () => {},
         } = callbacks;
@@ -60,6 +62,14 @@
             }
             if (action === 'set-winrm-credentials') {
                 onCredentials(host);
+                return;
+            }
+            if (action === 'enroll-winrm') {
+                onWinrmEnrollment(host);
+                return;
+            }
+            if (action === 'rdp-template') {
+                onRdpTemplate(host, button.dataset.connectionId);
                 return;
             }
             if (action === 'manage-winrm-trust') {

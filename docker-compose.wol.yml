@@ -1,4 +1,4 @@
-# Linux-only overlay for Wake-on-LAN and Guacamole targets on the physical
+# Linux-only overlay for Wake-on-LAN and Station traffic on the physical
 # laboratory LAN. Keep the base Compose file portable; activate this overlay
 # on gateways whose parent interface reaches the station VLAN.
 # Docker IPAM does not reserve addresses in DHCP; exclude WOL_LAN_IP_RANGE from
@@ -17,6 +17,20 @@ services:
     networks:
       wol_lan:
         ipv4_address: ${WOL_LAN_OPS_WORKER_IPV4:?WOL_LAN_OPS_WORKER_IPV4 must be configured}
+
+  camera-relay:
+    networks:
+      wol_lan:
+        ipv4_address: ${WOL_LAN_CAMERA_RELAY_IPV4:?WOL_LAN_CAMERA_RELAY_IPV4 must be configured}
+
+  openresty:
+    environment:
+      - STATION_NETWORK_CONFIG_MODE=macvlan
+      - STATION_NETWORK_CONFIG_SUBNET=${WOL_LAN_SUBNET:?WOL_LAN_SUBNET must be configured}
+      - STATION_NETWORK_CONFIG_AUTHORITATIVE=${STATION_NETWORK_CONFIG_AUTHORITATIVE:-true}
+      - STATION_RDP_SOURCE_IPV4=${WOL_LAN_GUACD_IPV4:?WOL_LAN_GUACD_IPV4 must be configured}
+      - STATION_WINRM_SOURCE_IPV4=${WOL_LAN_OPS_WORKER_IPV4:?WOL_LAN_OPS_WORKER_IPV4 must be configured}
+      - STATION_CAMERA_SOURCE_IPV4=${WOL_LAN_CAMERA_RELAY_IPV4:?WOL_LAN_CAMERA_RELAY_IPV4 must be configured}
 
 networks:
   wol_lan:

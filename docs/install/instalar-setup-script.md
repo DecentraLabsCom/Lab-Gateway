@@ -114,16 +114,24 @@ El script te guía automáticamente por los siguientes pasos:
    valor alternativo. Después pregunta si se debe activar el overlay macvlan de
    la LAN física de las estaciones. Si se activa, pide la interfaz física, la subred de Stations,
    si la VLAN tiene router, la dirección opcional del gateway y el rango
-   macvlan reservado. También pide las IP fijas de `guacd` y `ops-worker`
-   dentro de ese rango, y valida que sean direcciones IPv4 de host distintas
-   entre sí. Escribe `COMPOSE_FILE`, `WOL_LAN_PARENT`, `WOL_LAN_SUBNET`,
-   `WOL_LAN_IP_RANGE`, `WOL_LAN_GUACD_IPV4` y `WOL_LAN_OPS_WORKER_IPV4` en
+   macvlan reservado. Pide las IP fijas de `guacd` y `ops-worker` dentro de ese
+   rango y propone para `camera-relay` la dirección posterior a la mayor de
+   ambas cuando es una IP de host utilizable dentro del rango reservado y no
+   coincide con la gateway. Comprueba que el rango esté excluido del DHCP antes
+   de aceptar la sugerencia. Puedes escribir otra; si no hay una
+   siguiente dirección segura, el campo sigue siendo obligatorio. Los valores
+   existentes se conservan. Escribe `COMPOSE_FILE`, `WOL_LAN_PARENT`, `WOL_LAN_SUBNET`,
+   `WOL_LAN_IP_RANGE`, `WOL_LAN_GUACD_IPV4`, `WOL_LAN_OPS_WORKER_IPV4` y
+   `WOL_LAN_CAMERA_RELAY_IPV4` en
    `.env`, además de `WOL_LAN_GATEWAY` cuando se selecciona el modo con gateway.
    Excluye `WOL_LAN_IP_RANGE` del pool dinámico del servidor DHCP real, que
    puede ser el router o `dnsmasq` del propio Gateway. El wizard solo configura
    Compose; no modifica el servicio DHCP del host/router. Comprueba leases antes
    de cambiar un pool existente. Deja `WOL_LAN_GATEWAY` vacío para una VLAN
-   aislada. En Windows,
+   aislada. El JSON publicado incluye la IP de `camera-relay` para configurar
+   cámaras locales en Stations Windows o Linux; si NAT cambia la IP observada,
+   `STATION_NETWORK_CONFIG_AUTHORITATIVE=false` hace que se solicite manualmente.
+   En Windows,
    `setup.bat` deja desactivado este
    overlay exclusivo de Linux. Después configura FMU y, únicamente en Full,
    AAS integrado, externo o deshabilitado. Déjala vacía solo si todavía no se

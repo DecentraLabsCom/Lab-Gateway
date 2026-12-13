@@ -132,6 +132,9 @@ WOL_LAN_SUBNET=10.192.38.0/24
 WOL_LAN_IP_RANGE=10.192.38.240/28
 WOL_LAN_GUACD_IPV4=10.192.38.241
 WOL_LAN_OPS_WORKER_IPV4=10.192.38.242
+WOL_LAN_CAMERA_RELAY_IPV4=10.192.38.243
+# Ponlo en false si NAT cambia las IP de origen que ven las Stations.
+STATION_NETWORK_CONFIG_AUTHORITATIVE=true
 # WOL_LAN_GATEWAY=10.192.38.1
 ```
 
@@ -142,12 +145,26 @@ antes de cambiar un pool existente. Por ejemplo, con la subred `/24` y
 `WOL_LAN_IP_RANGE=10.192.38.240/28`, reserva los hosts `.240–.254` para macvlan
 y limita el pool DHCP a `.239` o antes; `.255` es broadcast. Si `dnsmasq` carga
 `/etc/dnsmasq.d` mediante `conf-dir`, guarda sus copias de respaldo fuera de
-ese directorio. Elige dentro del rango reservado dos direcciones de host libres
-y distintas para `guacd` y `ops-worker`. Compose las fija para que las IP de
-origen de RDP y WinRM sigan estables al recrear los contenedores.
+ese directorio. Elige direcciones de host libres dentro del rango reservado
+para `guacd` y `ops-worker`. `setup.sh` propone para `camera-relay` la dirección
+posterior a la mayor de ambas si sigue dentro del rango reservado y no coincide
+con la gateway. Al configurar Compose manualmente, puedes usar esa misma
+dirección si está libre; comprueba antes las leases DHCP. Compose las fija para
+que las IP de origen RDP/WinRM de Windows y la IP del lector de cámaras de las
+Stations Windows o Linux sigan estables al recrear los contenedores.
 `WOL_LAN_GATEWAY` es opcional en una VLAN aislada; si se configura,
 debe ser el router de esa VLAN. El overlay solo funciona en Linux y conserva
-las redes privadas existentes de Compose. Valídalo con
+las redes privadas existentes de Compose. Con el overlay activo, OpenResty
+publica `/.well-known/lab-station-network.json` sobre el listener HTTPS actual.
+El configurador de firewall de Windows y los configuradores de cámaras de ambas
+plataformas piden la dirección HTTPS del Gateway cuando aún no se ha guardado,
+y construyen esta ruta fija. El endpoint solo responde a clientes cuya IP está en
+`WOL_LAN_SUBNET`; usa un hostname con certificado de confianza que resuelva a
+un listener HTTPS accesible desde la VLAN Station. Si hay un proxy inverso,
+configura `real_ip` de OpenResty solo para las redes confiables de ese proxy.
+Si NAT cambia las IP de origen que ve una Station, pon
+`STATION_NETWORK_CONFIG_AUTHORITATIVE=false` para que pida los valores manuales.
+Valídalo con
 `docker compose config --quiet` antes de arrancar el stack.
 
 En un gateway Full, configura tambien las credenciales usadas para el canje de

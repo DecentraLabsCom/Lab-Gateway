@@ -23,6 +23,7 @@ def handle_host_provision(
     safe_host_inventory_entry: Callable[..., Dict[str, Any]],
     jsonify: Callable[[Any], Any],
     internal_error_response: Callable[..., Any],
+    validate_enrollment_host: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Any:
     """Provision a host from a discovered Guacamole connection."""
     connection_id = payload.get("connectionId") or payload.get("connection_id")
@@ -33,8 +34,17 @@ def handle_host_provision(
     if not connection:
         return jsonify({"error": f"Guacamole connection {connection_id} not found"}), 404
 
-    discovery = discover_candidate(connection)
-    if discovery.get("status") not in enough_discovery_signals:
+    pending_windows = payload.get("pendingWinrmEnrollment") is True
+    if pending_windows:
+        address = str(connection.get("hostname") or "").strip()
+        if (validate_enrollment_host is None or connection.get("protocol") != "rdp" or not address
+                or payload.get("platform") != "windows" or payload.get("address") != address
+                or payload.get("credentialRef") != address):
+            return jsonify({"error": "Select Windows and use the registered RDP destination for enrollment."}), 400
+        discovery = {"status": "enrollment-pending"}
+    else:
+        discovery = discover_candidate(connection)
+    if not pending_windows and discovery.get("status") not in enough_discovery_signals:
         return jsonify({
             "error": "insufficient discovery signal for ops host provisioning",
             "discovery": discovery,
@@ -64,6 +74,13 @@ def handle_host_provision(
         return jsonify({"error": error}), 400
     if host_config is None:
         return jsonify({"error": "host configuration could not be built"}), 400
+    if pending_windows:
+        if validate_enrollment_host is None:
+            return jsonify({"error": "WinRM enrollment validation is unavailable."}), 400
+        try:
+            validate_enrollment_host(host_config)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
 
     existing = find_host(host_config["name"])
     if existing:

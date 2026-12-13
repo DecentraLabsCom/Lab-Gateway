@@ -198,6 +198,10 @@
                 onConfigureCandidate(stationKey);
                 return;
             }
+            if (button.dataset.action === 'prepare-winrm-enrollment') {
+                onConfigureCandidate(stationKey, true);
+                return;
+            }
             if (button.dataset.action !== 'probe-candidate') return;
             const station = findStationCandidate(stationKey);
             if (!station) return;

@@ -149,7 +149,7 @@ JWT `iss`/`sub` must use that same canonical value.
 | Mode and trust | `ISSUER`, `JWT_ISSUER`, `BLOCKCHAIN_SERVICES_ENABLED` | `ISSUER` must exactly match JWT `iss`. An external issuer selects Lite mode. |
 | Database | `MYSQL_*`, `GUACAMOLE_MYSQL_*`, `BLOCKCHAIN_MYSQL_*`, `OPS_*_MYSQL_*` | Maintain separate MySQL principals and passwords for Guacamole, backend, and operations. |
 | Operator access | `ADMIN_ACCESS_TOKEN`, `LAB_MANAGER_TOKEN`, `ADMIN_*`, `SECURITY_ALLOW_PRIVATE_NETWORKS` | Use independent random tokens. Prefer explicit CIDRs/VPNs; never pass tokens in query strings. |
-| Physical lab LAN / WoL | `WOL_LAN_PARENT`, `WOL_LAN_SUBNET`, `WOL_LAN_IP_RANGE`, `WOL_LAN_GUACD_IPV4`, `WOL_LAN_OPS_WORKER_IPV4`, optional `WOL_LAN_GATEWAY`, `COMPOSE_FILE` | Linux deployments that need WoL or Guacamole to emit packets on the physical Station VLAN activate `docker-compose.wol.yml`. It adds a macvlan endpoint to `ops-worker` and `guacd` while preserving their existing Compose networks, and pins each service to its configured IPv4 address. Leave `WOL_LAN_GATEWAY` empty for an isolated VLAN; set the actual VLAN router when off-subnet Station targets must be reached. Reserve the IP range outside DHCP, assign both service addresses inside it, and set each host's directed `broadcast` address in the catalog. |
+| Physical lab LAN / WoL | `WOL_LAN_PARENT`, `WOL_LAN_SUBNET`, `WOL_LAN_IP_RANGE`, `WOL_LAN_GUACD_IPV4`, `WOL_LAN_OPS_WORKER_IPV4`, `WOL_LAN_CAMERA_RELAY_IPV4`, optional `WOL_LAN_GATEWAY`, `STATION_NETWORK_CONFIG_AUTHORITATIVE`, `COMPOSE_FILE` | Linux deployments that need direct Station traffic activate `docker-compose.wol.yml`. It pins `guacd`, `ops-worker`, and `camera-relay` to separate macvlan IPv4 addresses while preserving their existing Compose networks. `GET /.well-known/lab-station-network.json` publishes those addresses only to RFC1918 clients whose source address is inside `WOL_LAN_SUBNET`. Set `STATION_NETWORK_CONFIG_AUTHORITATIVE=false` when NAT or another translation changes the addresses Stations see; Station setup then asks for the firewall or camera source values. Leave `WOL_LAN_GATEWAY` empty for an isolated VLAN; set the actual VLAN router when off-subnet Station targets must be reached. Reserve the IP range outside DHCP and set each host's directed `broadcast` address in the catalog. |
 | Lab catalog and notification delivery | `LAB_ADMIN_BACKEND_URL`, `LAB_ADMIN_BACKEND_TOKEN`, `LAB_ADMIN_BACKEND_TOKEN_HEADER`, `LAB_ADMIN_BACKEND_ALLOW_INSECURE`, `LAB_ADMIN_BACKEND_TIMEOUT_SECONDS`, `LAB_CATALOG_CACHE_SECONDS`, `NOTIFICATION_SERVICE_*` | Ops Worker resolves labs and sends operational notifications through the provider backend. Full defaults to the embedded backend and `LAB_MANAGER_TOKEN`; Lite uses its unique backend token registered in `LAB_ADMIN_GATEWAY_CREDENTIALS_JSON`. The worker sends the normalized Gateway ID with notification requests, and the backend selects that Gateway's settings. HTTP is allowed only for the private Compose backend or with explicit insecure opt-in. |
 | Backend and contracts | `CONTRACT_ADDRESS`, `ETHEREUM_*_RPC_URL`, `FEATURES_PROVIDERS_*`, `NOTIFICATIONS_MAIL_TIMEZONE`, `ALLOWED_ORIGINS` | These live in `blockchain-services/.env` for standalone backend deployments. Full injects the root `TZ` and intentionally blanks the backend notification override; an explicit notification timezone can still be selected in Lab Manager. A Full provider deployment needs provider features enabled; only the current lab owner/authorized backend may automatically confirm or deny external requests. |
 | Lab metadata | `LAB_METADATA_MAX_BYTES`, `LAB_METADATA_HTTP_*`, `LAB_METADATA_MAX_CONCURRENT_FETCHES`, `LAB_METADATA_LOCAL_*` | The backend treats on-chain metadata as untrusted: only exact registered provider HTTPS origins are fetched. Keep local fixtures disabled in production. |
@@ -240,6 +240,9 @@ WOL_LAN_SUBNET=10.192.38.0/24
 WOL_LAN_IP_RANGE=10.192.38.240/28
 WOL_LAN_GUACD_IPV4=10.192.38.241
 WOL_LAN_OPS_WORKER_IPV4=10.192.38.242
+WOL_LAN_CAMERA_RELAY_IPV4=10.192.38.243
+# Set false if NAT changes the source addresses seen by Stations.
+STATION_NETWORK_CONFIG_AUTHORITATIVE=true
 # Optional: omit or leave empty when the Station VLAN has no router.
 # WOL_LAN_GATEWAY=10.192.38.1
 ```
@@ -249,10 +252,14 @@ whether it runs on the router or as `dnsmasq` on the Gateway host. Docker IPAM
 does not coordinate with DHCP, and Compose/setup.sh do not change the DHCP
 service. Check leases before changing an existing pool. For the example `/24`
 and `.240/28` range, reserve hosts `.240–.254` for macvlan, end DHCP at `.239`
-or earlier, and keep `.255` as broadcast. Choose two distinct unused host
-addresses inside the reserved range for `WOL_LAN_GUACD_IPV4` and
-`WOL_LAN_OPS_WORKER_IPV4`; Compose keeps those service addresses stable when
-the containers are recreated. The overlay always gives WoL broadcasts and
+or earlier, and keep `.255` as broadcast. Choose unused host addresses inside
+the reserved range for `WOL_LAN_GUACD_IPV4` and `WOL_LAN_OPS_WORKER_IPV4`.
+`setup.sh` suggests the address after the larger of those two for
+`WOL_LAN_CAMERA_RELAY_IPV4` when it is still a usable address in the reserved
+range and does not equal the VLAN gateway. For manual Compose configuration,
+check that suggested address is free before using it. Compose keeps the three
+service addresses stable when the containers are recreated. The overlay
+always gives WoL broadcasts and
 Station management (WinRM/SSH) or RDP targets in
 `WOL_LAN_SUBNET` a directly connected route. If `WOL_LAN_GATEWAY` is set, it also provides the route for
 destinations outside that subnet; it must be the actual router for the Station
@@ -265,11 +272,32 @@ docker compose up -d --build
 docker network ls | grep wol_lan
 ```
 
-The overlay attaches only `ops-worker` and `guacd` to a Linux `macvlan`
-network. Their existing private networks remain in place for database,
+The overlay attaches `ops-worker`, `guacd`, and `camera-relay` to a Linux
+`macvlan` network. Their existing private networks remain in place for database,
 OpenResty, Guacamole and internal service traffic. `network_mode: host` is not
 required and must not be used as a substitute because it removes those
 boundaries.
+
+With the overlay enabled, OpenResty serves
+`/.well-known/lab-station-network.json` over the Gateway HTTPS listener.
+Windows firewall setup and camera configuration on both Station platforms ask
+for the Gateway HTTPS address when one has not already been saved, then build
+this fixed path. The endpoint only responds to clients in an RFC1918 subnet inside
+`WOL_LAN_SUBNET`; other ranges fall back to manual entry. Use a hostname with a
+trusted certificate that resolves to a listener reachable from the Station
+VLAN. If a reverse proxy is used, configure OpenResty's trusted `real_ip`
+settings for that proxy so it can verify the Station source; never trust
+arbitrary forwarded headers. Set
+`STATION_NETWORK_CONFIG_AUTHORITATIVE=false` if NAT changes the source addresses
+a Station sees; clients then ask for the manual source values.
+The document places `rdpFirewallSources` and `winrmFirewallSources` under
+`windows`; local camera configuration on both platforms uses
+`cameraGatewaySourceIp`. It can also use `observedStationIp`, the source of the
+HTTPS request, for the RTSP endpoint after checking that the address belongs
+to the Station. Supply the intended Station address if the endpoint should use
+a different interface or the Gateway sees a NAT or proxy address.
+`guacdSourceIp` and `opsWorkerSourceIp` give Linux Stations the published
+XRDP and management SSH sources for `labstationctl network check`.
 
 For each Station host, persist the directed broadcast in the host catalog:
 
